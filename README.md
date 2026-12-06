@@ -2,7 +2,7 @@
 
 RitOS is a custom x86 32-bit freestanding operating system with its own kernel and a C++ graphical desktop drawn on a linear framebuffer (up to 1920x1080, 32-bit colour, antialiased Instrument Sans text). VGA text mode (80x25) remains only as a fallback when no framebuffer is available.
 
-The kernel runs interrupt-driven, with paging and preemptive multitasking: the desktop and its apps run as a user-mode process (ring 3) and reach the kernel only through the system gate, so a crashing program can no longer take the whole system down. It features a Virtual File System, File Explorer with CRUD actions, a Text Editor, a Calculator, Clock, Calendar, System Monitor, Terminal and Image Viewer.
+The kernel runs interrupt-driven, with paging and preemptive multitasking. The desktop and every app are standalone `.rbx` programs, each in its own user-mode process (ring 3) with its own window; a kernel compositor puts the windows on screen. A crashing app closes only its own window, and a crashing desktop is restarted while the apps keep running. It features a Virtual File System, File Explorer with CRUD actions, a Text Editor, a Calculator, Clock, Calendar, System Monitor, Terminal and Image Viewer.
 
 ---
 
@@ -200,6 +200,7 @@ diagnostics go to the serial port (`make run` prints them to the terminal).
 ```
 0x40000000  program images (.rbx load addresses)
 0x80000000  process heap, grown on demand
+0xA0000000  window surfaces (16 MiB slot per window)
 0xBFE00000  stack (1 MiB)
 0xBFF00000  per-process runtime page
 ```
@@ -208,9 +209,9 @@ diagnostics go to the serial port (`make run` prints them to the terminal).
 Threads are scheduled round robin with a 10 ms time slice; the timer preempts
 user code and the idle loop, kernel code runs to completion. A process is an
 address space plus its threads. The desktop runs as process 1: a kernel
-supervisor thread starts it, and if it ever crashes the supervisor shows a
-notice and starts it again. The CPU halts when nothing is ready to run, and
-the desktop sleeps until input arrives instead of spinning.
+supervisor thread starts it and starts it again if it ever crashes. Programs
+sleep until an event arrives, and the CPU halts when nothing is ready to
+run.
 
 ### The system gate
 Programs still use the familiar `RitOS_API` table. Inside a process that
@@ -222,9 +223,32 @@ API version 2 adds `uptime_ms`, `sleep_ms`, `wait_for_input`,
 `memory_total`, `memory_free`, `cpu_load_permille` and `process_count`; new
 entries are only ever appended, so older programs keep working.
 
-Current limitation: the desktop loads its apps as modules into its own
-process, so an app crash restarts the desktop (the system keeps running).
-Giving every app its own process is the next step.
+### Windows and the compositor
+Every program draws into its own window *surface*, a block of pixels mapped
+into its address space. Drawing calls (`fb_fill_rect`, `fb_draw_text`, ...)
+go to the surface chosen with `window_begin_paint`; programs never touch the
+screen. The compositor (a kernel thread) stacks the surfaces in layers -
+background, applications, taskbar, menus - with soft shadows and
+transparency, draws the pointer, and turns keyboard and mouse input into
+events for the program under the pointer or in focus. Window dragging,
+minimizing, maximizing and focus are handled by the system, so even a busy
+program's window can still be moved or minimized.
+
+API version 3 adds `window_create`, `window_info`, `window_begin_paint`,
+`window_present`, `window_set_state`, `window_list`, `wait_event`, `spawn`
+and `exit_program`.
+
+### Programs
+* **Desktop** (`/system/shell/desktop.rbx`) - wallpaper, desktop icons,
+  taskbar and start menu. The taskbar and start menu are modules
+  (`taskbar.rbx`, `start_menu.rbx`) the desktop loads into itself.
+* **Apps** (`/system/executables/*.rbx`) - Calculator, Calendar, Clock,
+  File Manager, Image Viewer, Settings, System Monitor, Terminal, Text
+  Editor. Each app is written as a window module and linked with
+  `userspace/runtime/application_host.cpp`, which makes it a standalone
+  program: it opens the window, runs the event loop and handles the title
+  bar (drag, double-click to maximize, minimize, maximize, close).
+  Starting an app that is already open brings its window to the front.
 
 ---
 
@@ -241,7 +265,7 @@ read and write files on FAT16/FAT32 volumes. In the Terminal:
 
 Attach a disk in QEMU with:
 ```bash
-qemu-system-i386 -cdrom build/ritos-v0.5.0.iso -boot d \
+qemu-system-i386 -cdrom build/ritos-v0.6.0.iso -boot d \
     -drive file=disk.img,format=raw,if=ide
 ```
 
@@ -252,7 +276,7 @@ qemu-system-i386 -cdrom build/ritos-v0.5.0.iso -boot d \
 You can run the bootable ISO using the QEMU emulator:
 
 ```bash
-qemu-system-i386 -cdrom build/ritos-v0.5.0.iso -m 256 -serial stdio
+qemu-system-i386 -cdrom build/ritos-v0.6.0.iso -m 256 -serial stdio
 ```
 
 or simply `make run`.
@@ -261,7 +285,6 @@ or simply `make run`.
 
 Once the system boots, you will see a GRUB bootloader menu. Press **Enter** to boot RitOS. After the boot sequence loads, the C++ GUI desktop will launch:
 
-*   **Mouse Interaction**: Left-click on desktop shortcut icons to launch applications. Drag window header bars to reposition them. Use button controls such as `[X]` to close windows or `[-]` to minimize them to the taskbar.
-*   **Active Focus**: Tab key (`[Tab]`) cycles focus between active buttons or fields on the desktop.
-*   **Closing Windows**: Press the Escape key (`[Esc]`) to close the currently focused active window.
+*   **Mouse Interaction**: Click a desktop icon to start an application. Drag a title bar to move its window, double-click it to maximize. The title bar buttons minimize, maximize/restore and close. Taskbar buttons bring a window to the front or minimize it.
+*   **Switching Windows**: The Tab key brings the next window to the front.
 *   **Start Menu**: Click `☼ Start` in the bottom-left corner of the taskbar to toggle the popup Start Menu. Click `Shut Down` inside the menu to exit.

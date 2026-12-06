@@ -18,6 +18,10 @@ typedef struct process {
 	uint32_t         heap_end;
 	int              alive;
 	int              threads;        /* threads not yet reaped */
+	char             program[64];    /* path of the .rbx it runs       */
+	int              paint_window;   /* drawing target (0 = none)      */
+	int              paint_origin_x, paint_origin_y;
+	volatile int     event_signal;   /* events waiting for the process */
 	struct process*  next;
 } process_t;
 
@@ -188,7 +192,15 @@ extern uint32_t program_load_image(const char* path, int expected_type);
 /* Gate routine programs return into when their entry function returns */
 extern uint32_t syscall_exit_trampoline(void);
 
-int process_spawn(const char* path, const void* api) {
+int process_spawn(const char* path_argument, const void* api) {
+	/* The path may live in the calling program's memory, which is out of
+	 * reach once the new address space is active: keep a copy */
+	char path[64];
+	{
+		int i = 0;
+		while (path_argument[i] && i < (int)sizeof(path) - 1) { path[i] = path_argument[i]; i++; }
+		path[i] = '\0';
+	}
 	process_t* p = (process_t*)kmalloc(sizeof(process_t));
 	if (!p) return -1;
 	memset(p, 0, sizeof(*p));
@@ -197,6 +209,11 @@ int process_spawn(const char* path, const void* api) {
 	const char* base = path;
 	for (const char* c = path; *c; c++) if (*c == '/') base = c + 1;
 	copy_name(p->name, base);
+	{
+		int i = 0;
+		while (path[i] && i < (int)sizeof(p->program) - 1) { p->program[i] = path[i]; i++; }
+		p->program[i] = '\0';
+	}
 	p->heap_end = USER_HEAP_BASE;
 
 	thread_t* t = thread_alloc(p->name);
@@ -297,7 +314,8 @@ void scheduler_tick(int preemptible) {
 	int woke = 0;
 	thread_t* t = g_current;
 	do {
-		if ((t->state == THREAD_SLEEPING || t->state == THREAD_WAITING_INPUT) &&
+		if ((t->state == THREAD_SLEEPING || t->state == THREAD_WAITING_INPUT ||
+		     t->state == THREAD_WAITING_EVENT) &&
 		    t->wake_ms && time_reached(now, t->wake_ms)) {
 			t->state = THREAD_READY;
 			t->woke_by_input = 0;
@@ -387,8 +405,12 @@ void thread_exit(void) {
 	retire_current();
 }
 
+/* The window server releases the windows of a process that ends */
+extern void window_server_process_exited(int pid);
+
 static void end_process(process_t* p) {
 	p->alive = 0;
+	window_server_process_exited(p->pid);
 	/* Any other thread of the process stops too */
 	thread_t* t = g_current->next;
 	while (t != g_current) {
@@ -471,4 +493,89 @@ uint32_t process_set_heap_end(uint32_t new_end) {
 
 uint32_t scheduler_idle_permille(void) {
 	return g_idle_permille;
+}
+
+/* ── Per-process event signalling and drawing target ─────────────────── */
+
+static process_t* find_process(int pid) {
+	for (process_t* p = g_processes; p; p = p->next)
+		if (p->pid == pid) return p;
+	return 0;
+}
+
+int scheduler_wait_event(uint32_t timeout_ms) {
+	process_t* p = g_current ? g_current->process : 0;
+	if (!p) return 0;
+	int flag = irq_save();
+	if (p->event_signal) {
+		p->event_signal = 0;
+		irq_restore(flag);
+		return 1;
+	}
+	g_current->wake_ms = 0;
+	if (timeout_ms) {
+		g_current->wake_ms = timer_milliseconds() + timeout_ms;
+		if (g_current->wake_ms == 0) g_current->wake_ms = 1;
+	}
+	g_current->state = THREAD_WAITING_EVENT;
+	schedule();
+	int got = p->event_signal;
+	p->event_signal = 0;
+	irq_restore(flag);
+	return got;
+}
+
+void scheduler_signal_process(int pid) {
+	int flag = irq_save();
+	process_t* p = find_process(pid);
+	if (p && p->alive) {
+		p->event_signal = 1;
+		thread_t* t = g_current;
+		do {
+			if (t->process == p && t->state == THREAD_WAITING_EVENT)
+				t->state = THREAD_READY;
+			t = t->next;
+		} while (t != g_current);
+	}
+	irq_restore(flag);
+}
+
+void process_set_paint_target(int window, int origin_x, int origin_y) {
+	process_t* p = g_current ? g_current->process : 0;
+	if (!p) return;
+	p->paint_window = window;
+	p->paint_origin_x = origin_x;
+	p->paint_origin_y = origin_y;
+}
+
+int process_get_paint_target(int* origin_x, int* origin_y) {
+	process_t* p = g_current ? g_current->process : 0;
+	if (!p) return 0;
+	if (origin_x) *origin_x = p->paint_origin_x;
+	if (origin_y) *origin_y = p->paint_origin_y;
+	return p->paint_window;
+}
+
+int process_program_path(int pid, char* out, int max) {
+	if (max <= 0) return 0;
+	int flag = irq_save();
+	process_t* p = find_process(pid);
+	int n = 0;
+	if (p) while (p->program[n] && n < max - 1) { out[n] = p->program[n]; n++; }
+	out[n] = '\0';
+	irq_restore(flag);
+	return p != 0;
+}
+
+int process_find_by_program(const char* path) {
+	int flag = irq_save();
+	int pid = -1;
+	for (process_t* p = g_processes; p; p = p->next) {
+		if (!p->alive) continue;
+		int i = 0;
+		while (path[i] && p->program[i] == path[i]) i++;
+		if (path[i] == '\0' && p->program[i] == '\0') { pid = p->pid; break; }
+	}
+	irq_restore(flag);
+	return pid;
 }

@@ -3,6 +3,8 @@
 #include <kernel/virtual_memory.h>
 #include <kernel/user_layout.h>
 #include <kernel/string.h>
+#include <kernel/framebuffer.h>
+#include <kernel/window_server.h>
 #include <rit/ritos_api.h>
 
 /*
@@ -74,6 +76,75 @@ static uint32_t checked_storage_describe(uint32_t out, uint32_t max) {
 	return (uint32_t)g_kernel_api->storage_describe((char*)out, (int)max);
 }
 
+static uint32_t checked_window_info(uint32_t id, uint32_t out) {
+	NEED_WRITABLE(out, sizeof(ritos_window_info));
+	return (uint32_t)window_info((int)id, (ritos_window_info*)out);
+}
+
+static uint32_t checked_window_list(uint32_t out, uint32_t max) {
+	if ((int)max <= 0) return 0;
+	if (max > 64) max = 64;
+	NEED_WRITABLE(out, max * sizeof(ritos_window_entry));
+	return (uint32_t)window_list((ritos_window_entry*)out, (int)max);
+}
+
+static uint32_t checked_wait_event(uint32_t out, uint32_t timeout) {
+	NEED_WRITABLE(out, sizeof(ritos_event));
+	return (uint32_t)window_wait_event((ritos_event*)out, timeout);
+}
+
+/* ── Drawing goes into the program's own window ──────────────────────────
+ * For every drawing call the kernel switches the framebuffer target to the
+ * surface the program chose with window_begin_paint, and moves the
+ * coordinates by the paint origin. Programs never draw on the screen
+ * itself; the compositor does. */
+
+static uint8_t g_draw_call[SYSCALL_API_SLOTS];
+static int8_t  g_draw_x[SYSCALL_API_SLOTS], g_draw_y[SYSCALL_API_SLOTS];
+static uint8_t g_present_call[SYSCALL_API_SLOTS];
+
+static void draw_call(uint32_t slot, int x_argument, int y_argument) {
+	g_draw_call[slot] = 1;
+	g_draw_x[slot] = (int8_t)x_argument;
+	g_draw_y[slot] = (int8_t)y_argument;
+}
+
+static void setup_draw_calls(void) {
+	memset(g_draw_call, 0, sizeof(g_draw_call));
+	memset(g_present_call, 0, sizeof(g_present_call));
+	draw_call(API_SLOT(draw_char), -1, -1);
+	draw_call(API_SLOT(clear_screen), -1, -1);
+	draw_call(API_SLOT(fb_fill_rect), 0, 1);
+	draw_call(API_SLOT(fb_fill_rect_blend), 0, 1);
+	draw_call(API_SLOT(fb_blit_argb), 1, 2);
+	draw_call(API_SLOT(fb_draw_string_px), 3, 4);
+	draw_call(API_SLOT(fb_fill_grad_v), 0, 1);
+	draw_call(API_SLOT(fb_fill_grad_h), 0, 1);
+	draw_call(API_SLOT(fb_fill_rounded_rect), 0, 1);
+	draw_call(API_SLOT(fb_fill_circle), 0, 1);
+	draw_call(API_SLOT(fb_draw_hline_px), 0, 1);
+	draw_call(API_SLOT(fb_blit_argb_scaled), 3, 4);
+	draw_call(API_SLOT(fb_draw_string_scaled), 2, 3);
+	draw_call(API_SLOT(fb_draw_wallpaper), -1, -1);
+	draw_call(API_SLOT(fb_draw_text), 1, 2);
+	draw_call(API_SLOT(fb_stroke_rounded_rect), 0, 1);
+	draw_call(API_SLOT(fb_shadow_rounded_rect), 0, 1);
+	g_present_call[API_SLOT(flush)] = 1;
+	g_present_call[API_SLOT(fb_flush_px)] = 1;
+}
+
+static uint32_t run_draw_call(syscall_function_t f, uint32_t number, uint32_t* a) {
+	uint32_t* pixels;
+	int width, height, ox, oy;
+	if (!window_paint_target(&pixels, &width, &height, &ox, &oy)) return 0;
+	if (g_draw_x[number] >= 0) a[(int)g_draw_x[number]] -= (uint32_t)ox;
+	if (g_draw_y[number] >= 0) a[(int)g_draw_y[number]] -= (uint32_t)oy;
+	fb_target_set(pixels, width, height, ox, oy);
+	uint32_t r = f(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+	fb_target_reset();
+	return r;
+}
+
 /* ── Setup ────────────────────────────────────────────────────────────── */
 
 /* Runs in user mode, inside each program: see the bottom of this file */
@@ -100,6 +171,11 @@ void syscall_init(const void* kernel_api) {
 	g_dispatch[API_SLOT(vfs_read_file)]     = (void*)checked_vfs_read_file;
 	g_dispatch[API_SLOT(vfs_get_file_list)] = (void*)checked_vfs_get_file_list;
 	g_dispatch[API_SLOT(storage_describe)]  = (void*)checked_storage_describe;
+
+	g_dispatch[API_SLOT(window_info)]       = (void*)checked_window_info;
+	g_dispatch[API_SLOT(window_list)]       = (void*)checked_window_list;
+	g_dispatch[API_SLOT(wait_event)]        = (void*)checked_wait_event;
+	setup_draw_calls();
 
 	/* ... and the ones a program never gets from the kernel */
 	g_dispatch[API_SLOT(kmalloc)]                 = 0;
@@ -137,6 +213,24 @@ uint32_t syscall_dispatch(uint32_t number, uint32_t argument_pointer) {
 	if (number < SYSCALL_API_SLOTS) {
 		syscall_function_t f = (syscall_function_t)g_dispatch[number];
 		if (!f) return 0;
+		if (window_server_running()) {
+			/* The screen belongs to the compositor */
+			if (g_draw_call[number]) return run_draw_call(f, number, a);
+			if (g_present_call[number]) {
+				int id = process_get_paint_target(0, 0);
+				if (id) window_present(id, 0, 0, 0, 0);
+				return 0;
+			}
+			if (number == API_SLOT(poll_keyboard) || number == API_SLOT(poll_mouse) ||
+			    number == API_SLOT(poll_mouse_px) || number == API_SLOT(fb_set_cursor_image) ||
+			    number == API_SLOT(fb_set_cursor_pos))
+				return 0;
+			/* Input belongs to windows now: waiting for it is a nap */
+			if (number == API_SLOT(wait_for_input)) {
+				scheduler_sleep_ms(a[0] ? a[0] : 50);
+				return 0;
+			}
+		}
 		return f(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
 	}
 
@@ -261,6 +355,7 @@ static void gate_free(void* pointer) {
 
 static void gate_launch_app(const char* title) {
 	if (RUNTIME->launch_handler) RUNTIME->launch_handler(title);
+	else g_gate_table.spawn(title);      /* every app is its own program */
 }
 
 static void gate_register_launch_handler(void (*handler)(const char* title)) {

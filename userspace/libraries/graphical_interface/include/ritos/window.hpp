@@ -51,11 +51,14 @@ public:
 			m_orig_width = m_width;
 			m_orig_height = m_height;
 			set_position(0, 0);
-			/* Fill the whole screen above the taskbar (cell granularity) */
+			/* Fill the whole screen above the taskbar. Sizes are whole
+			 * character cells, rounded up so no strip of wallpaper shows;
+			 * the overhang slides under the taskbar. The window server
+			 * uses the same rule. */
 			int sw = rit::System::fb_is_avail() ? rit::System::fb_get_width()  : 1024;
 			int sh = rit::System::fb_is_avail() ? rit::System::fb_get_height() : 768;
-			m_width  = sw / 8;
-			m_height = (sh - kTaskbarPx) / 16;
+			m_width  = (sw + 7) / 8;
+			m_height = (sh - kTaskbarPx + 15) / 16;
 		} else {
 			set_position(m_orig_x, m_orig_y);
 			m_width = m_orig_width;

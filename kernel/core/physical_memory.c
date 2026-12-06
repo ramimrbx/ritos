@@ -89,6 +89,31 @@ void pmm_free_frame(uint32_t address) {
 	irq_restore(flag);
 }
 
+/* Physically contiguous run of frames (window surfaces need one linear
+ * buffer the compositor can read straight through the 1:1 mapping). */
+uint32_t pmm_alloc_contiguous(uint32_t count) {
+	if (count == 0) return 0;
+	if (count == 1) return pmm_alloc_frame();
+	int flag = irq_save();
+	uint32_t run = 0, start = 0;
+	for (uint32_t f = 0; f < FRAME_COUNT; f++) {
+		if (is_used(f)) { run = 0; continue; }
+		if (run == 0) start = f;
+		if (++run == count) {
+			for (uint32_t k = start; k < start + count; k++) mark_used(k);
+			g_free_frames -= count;
+			irq_restore(flag);
+			return start * PAGE_SIZE;
+		}
+	}
+	irq_restore(flag);
+	return 0;
+}
+
+void pmm_free_contiguous(uint32_t address, uint32_t count) {
+	for (uint32_t i = 0; i < count; i++) pmm_free_frame(address + i * PAGE_SIZE);
+}
+
 uint32_t pmm_total_bytes(void)      { return g_total_bytes; }
 uint32_t pmm_free_bytes(void)       { return g_free_frames * PAGE_SIZE; }
 uint32_t pmm_highest_address(void)  { return g_highest; }

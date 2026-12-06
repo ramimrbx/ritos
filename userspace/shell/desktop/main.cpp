@@ -5,16 +5,31 @@
 #include <rit/rbx_module.h>
 #include <rit/rbx_format.h>
 #include <stdint.h>
+#include <stddef.h>
+
+/*
+ * The desktop shell: a standalone program like every app.
+ *
+ * It owns three windows of its own:
+ *   - the background (wallpaper and desktop icons), below everything,
+ *   - the taskbar panel, always above application windows,
+ *   - the start menu, a popup shown on demand.
+ * Application windows belong to their own programs; the desktop only
+ * lists them in the taskbar and asks the system to start, focus or
+ * minimize them. If the desktop ever stops, the open apps keep running
+ * and the system starts it again.
+ */
 
 extern const RitOS_API* g_api;
+extern "C" void* memset(void* buffer, int value, size_t size);
 
 /* Fallback desktop colour when no wallpaper is available / solid mode */
 #define C_DESK_SOLID 0xFF0F6CBDu
 #define C_LABEL      0xFFFFFFFFu
 #define C_LABEL_SH   0x90000000u
 
-/* ── Desktop icon grid (Win11-like: large icons down the left edge) ───── */
-#define MAX_SHORTCUTS 8
+/* ── Desktop icon grid (large icons down the left edge) ────────────────── */
+#define MAX_SHORTCUTS 16
 #define SLOT_W   96
 #define SLOT_H   90
 #define GRID_X0  16
@@ -79,604 +94,312 @@ static void load_shortcuts() {
     }
 }
 
-/* ── Windows-style arrow cursor (12×20, hotspot at top-left tip) ──────── */
-#define CUR_W 12
-#define CUR_H 20
-/* X = black outline, # = white fill, . = transparent */
-static const char* const g_cursor_map[CUR_H] = {
-    "X...........",
-    "XX..........",
-    "X#X.........",
-    "X##X........",
-    "X###X.......",
-    "X####X......",
-    "X#####X.....",
-    "X######X....",
-    "X#######X...",
-    "X########X..",
-    "X#########X.",
-    "X######XXXXX",
-    "X###X##X....",
-    "X##X.X##X...",
-    "X#X..X##X...",
-    "XX....X##X..",
-    "......X##X..",
-    ".......X##X.",
-    ".......X##X.",
-    "........XX..",
-};
-static uint32_t g_cursor_px[CUR_W * CUR_H];
-static bool     g_cursor_built = false;
+/* ── Shell state ──────────────────────────────────────────────────────── */
 
-static void build_cursor() {
-    for (int y = 0; y < CUR_H; y++)
-        for (int x = 0; x < CUR_W; x++) {
-            char c = g_cursor_map[y][x];
-            g_cursor_px[y * CUR_W + x] =
-                (c == 'X') ? 0xFF000000u :
-                (c == '#') ? 0xFFFFFFFFu : 0x00000000u;
-        }
-    g_cursor_built = true;
-}
+static int g_sw = 0, g_sh = 0;
+static int g_background = -1, g_panel = -1, g_menu = -1;
+static rbx_module* g_taskbar   = nullptr;
+static rbx_module* g_startmenu = nullptr;
 
-static bool str_equals(const char* a, const char* b) {
-    int i = 0;
-    while (a[i] && b[i]) { if (a[i]!=b[i]) return false; i++; }
-    return a[i]==b[i];
-}
+static bool     g_menu_open = false;
+static uint32_t g_menu_dismissed_at = 0;   /* ms; see set_menu() */
+
+static int g_mouse_x = -1, g_mouse_y = -1; /* screen coordinates */
+static int g_hover_icon = -1;
+static int g_last_minute = -1;
+static char g_last_appearance = 0;
+
+/* Application windows, for the taskbar (oldest first) */
+#define MAX_TASKS 32
+static ritos_window_entry g_tasks[MAX_TASKS];
+static const uint32_t*    g_task_icons[MAX_TASKS];
+static int                g_task_count = 0;
 
 /* Start-menu panel geometry. The start_menu module computes the exact same
  * values from the framebuffer size; keep the two in sync. */
 static int sm_w() { return 560; }
 static int sm_h() {
     int h = 620;
-    int avail = g_api->fb_get_height() - fluent::TASKBAR_H - 16;
+    int avail = g_sh - fluent::TASKBAR_H - 16;
     return h > avail ? avail : h;
 }
 static int sm_x() { return 8; }
-static int sm_y() { return g_api->fb_get_height() - fluent::TASKBAR_H - 8 - sm_h(); }
+static int sm_y() { return g_sh - fluent::TASKBAR_H - 8 - sm_h(); }
 
-/* ── RbxWindow ────────────────────────────────────────────────────────── */
-class RbxWindow : public ritos::Window {
-    rbx_module* m_mod;
-    char        m_rbx_path[64];
-    const uint32_t* m_icon;
-public:
-    RbxWindow(rbx_module* mod, const char* path)
-        : ritos::Window(mod->get_title(mod->instance),
-                        mod->get_x(mod->instance), mod->get_y(mod->instance),
-                        mod->get_width(mod->instance), mod->get_height(mod->instance)),
-          m_mod(mod) {
-        m_visible   = mod->is_visible(mod->instance)   != 0;
-        m_minimized = mod->is_minimized(mod->instance) != 0;
-        m_active    = mod->is_active(mod->instance)    != 0;
-        int i = 0;
-        while (path[i] && i < 63) { m_rbx_path[i] = path[i]; i++; }
-        m_rbx_path[i] = '\0';
-        m_icon = rbx_icon(m_rbx_path);
-    }
-    const char* get_rbx_path() const { return m_rbx_path; }
-    rbx_module* get_module()   const { return m_mod; }
-    const uint32_t* get_icon() const { return m_icon; }
+static int panel_y() { return g_sh - fluent::TASKBAR_H; }
 
-    void draw() override {
-        if (!m_visible || m_minimized) return;
-        ritos::Window::draw();
-        m_mod->draw(m_mod->instance);
-    }
-    void handle_click(int mx, int my) override { m_mod->handle_click(m_mod->instance, mx, my); }
-    void handle_key(char key)         override { m_mod->handle_key(m_mod->instance, key); }
-    void set_position(int x, int y)   override {
-        ritos::Window::set_position(x, y);
-        m_mod->set_position(m_mod->instance, x, y);
-    }
-    void set_visible(bool v)   override { ritos::Window::set_visible(v);   m_mod->set_visible(m_mod->instance, v?1:0); }
-    void set_minimized(bool v) override { ritos::Window::set_minimized(v); m_mod->set_minimized(m_mod->instance, v?1:0); }
-    void set_active(bool v)    override { ritos::Window::set_active(v);    m_mod->set_active(m_mod->instance, v?1:0); }
-    void set_maximized(bool v) override {
-        /* Module first, so it snapshots/restores its own original geometry
-         * before the wrapper's set_position forwarding overwrites it. */
-        if (m_mod->set_maximized) m_mod->set_maximized(m_mod->instance, v?1:0);
-        ritos::Window::set_maximized(v);
-    }
-};
-
-/* ── Desktop ──────────────────────────────────────────────────────────── */
-class Desktop {
-    ritos::Window* m_windows[16];
-    int            m_window_count;
-    int            m_mouse_x, m_mouse_y;    /* char cells (legacy interface) */
-    int            m_mouse_px, m_mouse_py;  /* exact pixels                  */
-    uint8_t        m_mouse_buttons;
-    ritos::Window* m_dragged_window;
-    int            m_drag_offset_x, m_drag_offset_y;
-    bool           m_start_menu_open;
-    rbx_module*    m_taskbar;
-    rbx_module*    m_startmenu;
-
-    /* Draw a desktop shortcut: 48px icon centred in its slot, label below */
-    void draw_icon_slot(int idx) {
-        const Shortcut& sc = g_shortcuts[idx];
-        int sx = slot_px(idx), sy = slot_py(idx);
-
-        bool hover = m_mouse_px >= sx && m_mouse_px < sx + SLOT_W - 8 &&
-                     m_mouse_py >= sy && m_mouse_py < sy + SLOT_H - 6;
-        if (hover)
-            g_api->fb_fill_rounded_rect(sx, sy, SLOT_W - 8, SLOT_H - 6, 4, 0x30FFFFFFu);
-
-        int ix = sx + (SLOT_W - 8 - ICON_PX) / 2;
-        int iy = sy + 8;
-        if (sc.icon) {
-            g_api->fb_blit_argb_scaled(sc.icon, 32, 32, ix, iy, ICON_PX, ICON_PX);
-        } else {
-            g_api->fb_fill_rounded_rect(ix, iy, ICON_PX, ICON_PX, 8, fluent::ACCENT);
-            char ch[2] = { sc.label[0], '\0' };
-            int cw = g_api->fb_text_width(ch, RITOS_FONT_H2);
-            g_api->fb_draw_text(ch, ix + (ICON_PX - cw) / 2, iy + 10,
-                                RITOS_FONT_H2, 0xFFFFFFFFu);
-        }
-        /* Label centred below the icon with a soft shadow */
-        const char* lbl = sc.label;
-        int lw = g_api->fb_text_width(lbl, RITOS_FONT_SMALL);
-        int lx = sx + (SLOT_W - 8 - lw) / 2; if (lx < sx - 14) lx = sx - 14;
-        int ly = iy + ICON_PX + 6;
-        g_api->fb_draw_text(lbl, lx + 1, ly + 1, RITOS_FONT_SMALL, C_LABEL_SH);
-        g_api->fb_draw_text(lbl, lx,     ly,     RITOS_FONT_SMALL, C_LABEL);
-    }
-
-public:
-    Desktop()
-        : m_window_count(0), m_mouse_x(0), m_mouse_y(0),
-          m_mouse_px(0), m_mouse_py(0), m_mouse_buttons(0),
-          m_dragged_window(nullptr), m_drag_offset_x(0), m_drag_offset_y(0),
-          m_start_menu_open(false), m_taskbar(nullptr), m_startmenu(nullptr) {
-        for (int i = 0; i < 16; i++) m_windows[i] = nullptr;
-        if (!g_api->vfs_exists(RITOS_APPEARANCE_FILE))
-            g_api->vfs_write_file(RITOS_APPEARANCE_FILE, "W", 1);
-        if (g_api->fb_is_available()) {
-            m_mouse_px = g_api->fb_get_width()  / 2;
-            m_mouse_py = g_api->fb_get_height() / 2;
-            m_mouse_x  = m_mouse_px / 8;
-            m_mouse_y  = m_mouse_py / 16;
-            g_icon_rows = (g_api->fb_get_height() - fluent::TASKBAR_H - GRID_Y0) / SLOT_H;
-            if (g_icon_rows < 1) g_icon_rows = 1;
-        }
-        load_shortcuts();
-    }
-
-    int  get_window_count() const { return m_window_count; }
-    ritos::Window* get_window(int i) const { return m_windows[i]; }
-    int  get_mouse_x() const { return m_mouse_x; }
-    int  get_mouse_y() const { return m_mouse_y; }
-    int  get_mouse_px_x() const { return m_mouse_px; }
-    int  get_mouse_px_y() const { return m_mouse_py; }
-    int  is_start_menu_open() const { return m_start_menu_open ? 1 : 0; }
-    void set_start_menu_open(int v) { m_start_menu_open = (v != 0); }
-
-    const unsigned int* get_window_icon(int i) const {
-        if (i < 0 || i >= m_window_count || !m_windows[i]) return nullptr;
-        return static_cast<RbxWindow*>(m_windows[i])->get_icon();
-    }
-
-    void add_window(ritos::Window* w) { if (m_window_count < 16) m_windows[m_window_count++] = w; }
-
-    void focus_window(ritos::Window* win) {
-        int idx = -1;
-        for (int i = 0; i < m_window_count; i++) if (m_windows[i] == win) { idx = i; break; }
-        if (idx >= 0) {
-            for (int s = idx; s < m_window_count - 1; s++) m_windows[s] = m_windows[s+1];
-            m_windows[m_window_count-1] = win;
-        }
-        for (int i = 0; i < m_window_count; i++)
-            if (m_windows[i]) m_windows[i]->set_active(i == m_window_count-1);
-    }
-
-    /* Closing a window releases its memory: the module destroys its
-     * instance (the app's window object and everything it owns), then we
-     * free our wrapper. The next launch reloads the .rbx from scratch. */
-    void close_window(ritos::Window* w) {
-        int idx = -1;
-        for (int i = 0; i < m_window_count; i++) if (m_windows[i] == w) { idx = i; break; }
-        if (idx < 0) return;
-        for (int i = idx; i < m_window_count - 1; i++) m_windows[i] = m_windows[i+1];
-        m_window_count--;
-        for (int i = 0; i < m_window_count; i++)
-            if (m_windows[i]) m_windows[i]->set_active(i == m_window_count-1);
-
-        RbxWindow* rw = static_cast<RbxWindow*>(w);
-        rbx_module* mod = rw->get_module();
-        if (mod && mod->destroy && mod->instance) {
-            mod->destroy(mod->instance);
-            mod->instance = nullptr;
-        }
-        delete rw;
-    }
-
-    void toggle_window(int idx) {
-        if (idx < 0 || idx >= m_window_count) return;
-        ritos::Window* w = m_windows[idx];
-        if (!w->is_visible() || w->is_minimized()) {
-            w->set_visible(true); w->set_minimized(false); focus_window(w);
-        } else {
-            if (w->is_active()) w->set_minimized(true);
-            else focus_window(w);
-        }
-    }
-
-    ritos::Window* get_active_window() {
-        for (int i = m_window_count-1; i >= 0; i--)
-            if (m_windows[i] && m_windows[i]->is_visible() && !m_windows[i]->is_minimized() && m_windows[i]->is_active())
-                return m_windows[i];
-        return nullptr;
-    }
-
-    void cycle_focus() {
-        if (m_window_count <= 0) return;
-        int first = -1;
-        for (int i = 0; i < m_window_count; i++)
-            if (m_windows[i] && m_windows[i]->is_visible() && !m_windows[i]->is_minimized()) { first = i; break; }
-        if (first >= 0) {
-            ritos::Window* w = m_windows[first];
-            for (int i = first; i < m_window_count-1; i++) m_windows[i] = m_windows[i+1];
-            m_windows[m_window_count-1] = w;
-            for (int i = 0; i < m_window_count; i++)
-                if (m_windows[i]) m_windows[i]->set_active(i == m_window_count-1);
-        }
-    }
-
-    void load_and_run_app(const char* identifier);
-
-    void init_modules(const Desktop_Interface* di) {
-        void* e;
-        e = g_api->load_rbx("/system/shell/taskbar.rbx");    if (e) m_taskbar   = ((rbx_init_t)e)(g_api, di);
-        e = g_api->load_rbx("/system/shell/start_menu.rbx"); if (e) m_startmenu = ((rbx_init_t)e)(g_api, di);
-    }
-
-    void forward_key(char key) {
-        if (m_start_menu_open && m_startmenu) {
-            m_startmenu->handle_key(m_startmenu->instance, key);
-            return;
-        }
-        ritos::Window* aw = get_active_window();
-        if (aw) aw->handle_key(key);
-    }
-
-    bool start_menu_open() const { return m_start_menu_open; }
-
-    /* px/py are exact pixel coordinates */
-    void update_mouse(int px, int py, uint8_t buttons) {
-        bool was = (m_mouse_buttons & 1) != 0;
-        bool now = (buttons & 1) != 0;
-        m_mouse_px = px;     m_mouse_py = py;
-        m_mouse_x  = px / 8; m_mouse_y  = py / 16;
-        m_mouse_buttons = buttons;
-        if (!was && now) handle_mouse_down(px, py);
-        else if (was && !now) handle_mouse_up();
-        else if (now) handle_mouse_move(px, py);
-    }
-
-    void handle_mouse_down(int px_x, int px_y) {
-        int sh = g_api->fb_get_height();
-
-        /* Start menu panel (bottom-left, above taskbar) */
-        if (m_start_menu_open) {
-            if (px_x >= sm_x() && px_x < sm_x() + sm_w() &&
-                px_y >= sm_y() && px_y < sm_y() + sm_h()) {
-                if (m_startmenu) m_startmenu->handle_click(m_startmenu->instance, px_x, px_y);
-                return;
-            }
-            m_start_menu_open = false;
-            /* fall through: the click also acts on whatever is below */
-        }
-
-        /* Taskbar (bottom 48px) */
-        if (px_y >= sh - fluent::TASKBAR_H) {
-            if (m_taskbar) m_taskbar->handle_click(m_taskbar->instance, px_x, px_y);
-            return;
-        }
-
-        /* Window hit test (pixel-accurate) */
-        m_dragged_window = nullptr;
-        for (int i = m_window_count-1; i >= 0; i--) {
-            ritos::Window* w = m_windows[i];
-            if (!w || !w->is_visible() || w->is_minimized()) continue;
-            int wpx = w->get_x()*8,     wpy = w->get_y()*16;
-            int wpw = w->get_width()*8, wph = w->get_height()*16;
-            if (px_x<wpx || px_x>=wpx+wpw || px_y<wpy || px_y>=wpy+wph) continue;
-
-            /* Bring to front */
-            if (i < m_window_count-1) {
-                for (int k=i; k<m_window_count-1; k++) m_windows[k]=m_windows[k+1];
-                m_windows[m_window_count-1] = w;
-            }
-            for (int k=0; k<m_window_count; k++)
-                if (m_windows[k]) m_windows[k]->set_active(k==m_window_count-1);
-
-            if (px_y < wpy + ritos::kTitlebarPx) {
-                /* Caption buttons (geometry matches window.cpp):
-                 * [minimize][maximize][close], each 46px wide, right edge */
-                int x_cl = wpx + wpw - ritos::kCaptionW;
-                int x_mx = x_cl - ritos::kCaptionW;
-                int x_mn = x_mx - ritos::kCaptionW;
-                if (px_x >= x_cl)
-                    close_window(w);
-                else if (px_x >= x_mx)
-                    w->set_maximized(!w->is_maximized());
-                else if (px_x >= x_mn)
-                    w->set_minimized(true);
-                else if (!w->is_maximized()) {
-                    m_dragged_window = w;
-                    m_drag_offset_x = px_x / 8  - w->get_x();
-                    m_drag_offset_y = px_y / 16 - w->get_y();
-                }
-            } else {
-                w->handle_click(px_x, px_y);
-            }
-            return;
-        }
-
-        /* Desktop shortcut icons */
-        for (int i = 0; i < g_shortcut_count; i++) {
-            int sx = slot_px(i), sy = slot_py(i);
-            if (px_x >= sx && px_x < sx + SLOT_W - 8 &&
-                px_y >= sy && px_y < sy + SLOT_H - 6) {
-                load_and_run_app(g_shortcuts[i].target);
-                return;
-            }
-        }
-    }
-
-    void handle_mouse_move(int px_x, int px_y) {
-        if (!m_dragged_window || m_dragged_window->is_maximized()) return;
-        int nx = px_x / 8  - m_drag_offset_x;
-        int ny = px_y / 16 - m_drag_offset_y;
-        int grid_w = g_api->fb_get_width()  / 8;
-        int max_row = (g_api->fb_get_height() - fluent::TASKBAR_H) / 16 - 1;
-        int ww = m_dragged_window->get_width();
-        if (nx < -(ww - 4))      nx = -(ww - 4);
-        if (nx > grid_w - 4)     nx = grid_w - 4;
-        if (ny < 0)              ny = 0;
-        if (ny > max_row)        ny = max_row;
-        m_dragged_window->set_position(nx, ny);
-    }
-
-    void handle_mouse_up() { m_dragged_window = nullptr; }
-
-    bool is_dragging() const { return m_dragged_window != nullptr; }
-
-    /* Zones where pointer hover changes what is on screen — moving the
-     * mouse there needs a real redraw; anywhere else only the (cheap)
-     * kernel cursor overlay moves. */
-    bool in_hot_zone(int px_x, int px_y) const {
-        if (!g_api->fb_is_available()) return false;
-        if (m_start_menu_open) return true;
-        if (px_y >= g_api->fb_get_height() - fluent::TASKBAR_H) return true;
-        /* Desktop shortcut hover */
-        for (int i = 0; i < g_shortcut_count; i++) {
-            int sx = slot_px(i), sy = slot_py(i);
-            if (px_x >= sx && px_x < sx + SLOT_W - 8 &&
-                px_y >= sy && px_y < sy + SLOT_H - 6) return true;
-        }
-        /* Caption-button hover on the topmost window under the pointer */
-        for (int i = m_window_count - 1; i >= 0; i--) {
-            ritos::Window* w = m_windows[i];
-            if (!w || !w->is_visible() || w->is_minimized()) continue;
-            int wx = w->get_x()*8,     wy = w->get_y()*16;
-            int ww = w->get_width()*8, wh = w->get_height()*16;
-            if (px_x < wx || px_x >= wx+ww || px_y < wy || px_y >= wy+wh) continue;
-            return px_y < wy + ritos::kTitlebarPx;
-        }
-        return false;
-    }
-
-    /* Seconds tick: only the taskbar clock changed — repaint just it */
-    void draw_taskbar_tick() {
-        if (g_api->fb_is_available() && m_taskbar)
-            m_taskbar->draw(m_taskbar->instance);
-        else
-            draw();
-    }
-
-    void draw() {
-        if (g_api->fb_is_available()) {
-            int sw = g_api->fb_get_width(), sh = g_api->fb_get_height();
-
-            /* Background: wallpaper unless config says solid (or no blob) */
-            int clen = 0;
-            const char* cfg = g_api->vfs_read_file(RITOS_APPEARANCE_FILE, &clen);
-            bool want_wp = !(cfg && clen > 0 && cfg[0] == 'S');
-            if (!(want_wp && g_api->fb_draw_wallpaper()))
-                g_api->fb_fill_rect(0, 0, sw, sh, C_DESK_SOLID);
-
-            for (int i = 0; i < g_shortcut_count; i++) draw_icon_slot(i);
-
-            for (int i = 0; i < m_window_count; i++)
-                if (m_windows[i]) m_windows[i]->draw();
-            if (m_taskbar)  m_taskbar->draw(m_taskbar->instance);
-            if (m_start_menu_open && m_startmenu) m_startmenu->draw(m_startmenu->instance);
-        } else {
-            /* VGA fallback: solid background */
-            int grid_w = 80, grid_h = 25;
-            for (int y = 0; y < grid_h - 1; y++)
-                for (int x = 0; x < grid_w; x++)
-                    g_api->draw_char(' ', (uint8_t)rit::Color::Black, (uint8_t)rit::Color::Black, x, y);
-
-            for (int i = 0; i < m_window_count; i++)
-                if (m_windows[i]) m_windows[i]->draw();
-            if (m_taskbar)  m_taskbar->draw(m_taskbar->instance);
-            if (m_start_menu_open && m_startmenu) m_startmenu->draw(m_startmenu->instance);
-        }
-    }
-
-    /* Windows-style arrow cursor: a kernel overlay stamped into VRAM at
-     * flush time, so moving it never requires repainting the scene. */
-    void draw_cursor() {
-        if (g_api->fb_is_available()) {
-            if (!g_cursor_built) {
-                build_cursor();
-                g_api->fb_set_cursor_image(g_cursor_px, CUR_W, CUR_H);
-            }
-            g_api->fb_set_cursor_pos(m_mouse_px, m_mouse_py);
-        } else {
-            /* VGA fallback cursor */
-            uint16_t* vm = g_api->get_screen_buffer();
-            if (!vm) vm = (uint16_t*)0xB8000;
-            int idx = m_mouse_y * 80 + m_mouse_x;
-            if (idx >= 0 && idx < 80 * 25)
-                vm[idx] = 0x1E | ((uint16_t)0x0F << 8);
-        }
-    }
-};
-
-static Desktop* g_desktop = nullptr;
-
-/* Desktop Interface API */
-static int  di_get_window_count()        { return g_desktop->get_window_count(); }
-static const char* di_get_window_title(int i) { return g_desktop->get_window(i)->get_title(); }
-static int  di_is_window_active(int i)   { return g_desktop->get_window(i)->is_active()    ? 1:0; }
-static int  di_is_window_visible(int i)  { return g_desktop->get_window(i)->is_visible()   ? 1:0; }
-static int  di_is_window_minimized(int i){ return g_desktop->get_window(i)->is_minimized() ? 1:0; }
-static void di_toggle_window(int i)      { g_desktop->toggle_window(i); }
-static void di_launch_app(const char* t) { g_desktop->load_and_run_app(t); }
-static int  di_get_mouse_x()             { return g_desktop->get_mouse_x(); }
-static int  di_get_mouse_y()             { return g_desktop->get_mouse_y(); }
-static int  di_get_mouse_px_x()          { return g_desktop->get_mouse_px_x(); }
-static int  di_get_mouse_px_y()          { return g_desktop->get_mouse_px_y(); }
-static int  di_is_start_menu_open()      { return g_desktop->is_start_menu_open(); }
-static void di_set_start_menu_open(int v){ g_desktop->set_start_menu_open(v); }
-static const unsigned int* di_get_window_icon(int i) { return g_desktop->get_window_icon(i); }
-
-static Desktop_Interface g_di = {
-    .get_window_count  = di_get_window_count,
-    .get_window_title  = di_get_window_title,
-    .is_window_active  = di_is_window_active,
-    .is_window_visible = di_is_window_visible,
-    .is_window_minimized = di_is_window_minimized,
-    .toggle_window     = di_toggle_window,
-    .launch_app        = di_launch_app,
-    .get_mouse_x       = di_get_mouse_x,
-    .get_mouse_y       = di_get_mouse_y,
-    .is_start_menu_open= di_is_start_menu_open,
-    .set_start_menu_open = di_set_start_menu_open,
-    .get_mouse_px_x    = di_get_mouse_px_x,
-    .get_mouse_px_y    = di_get_mouse_px_y,
-    .get_window_icon   = di_get_window_icon,
-};
-
-void Desktop::load_and_run_app(const char* id) {
-    const char* path = id;
-    if (str_equals(id,"System Monitor")||str_equals(id,"Monitor")) path="/system/executables/system_monitor.rbx";
-    else if (str_equals(id,"Calculator")||str_equals(id,"Calc"))   path="/system/executables/calculator.rbx";
-    else if (str_equals(id,"Text Editor")||str_equals(id,"Editor"))path="/system/executables/text_editor.rbx";
-    else if (str_equals(id,"File Explorer")||str_equals(id,"Files"))path="/system/executables/file_manager.rbx";
-    else if (str_equals(id,"Clock"))                                path="/system/executables/clock.rbx";
-    else if (str_equals(id,"Calendar")||str_equals(id,"Calen"))    path="/system/executables/calendar.rbx";
-    else if (str_equals(id,"Settings")||str_equals(id,"Config"))   path="/system/executables/settings.rbx";
-    else if (str_equals(id,"Terminal")||str_equals(id,"Term"))     path="/system/executables/terminal.rbx";
-    else if (str_equals(id,"Image Viewer")||str_equals(id,"ImgView")) path="/system/executables/image_viewer.rbx";
-
-    for (int i = 0; i < m_window_count; i++) {
-        RbxWindow* rw = static_cast<RbxWindow*>(m_windows[i]);
-        if (rw && str_equals(rw->get_rbx_path(), path)) {
-            rw->set_visible(true); rw->set_minimized(false); focus_window(rw);
-            draw(); draw_cursor(); return;
-        }
-    }
-
-    void* entry = g_api->load_rbx(path);
-    if (entry) {
-        rbx_module* mod = ((rbx_init_t)entry)(g_api, &g_di);
-        if (mod && mod->type == RBX_MODULE_APP_WINDOW) {
-            RbxWindow* rw = new RbxWindow(mod, path);
-            add_window(rw); focus_window(rw);
-            draw(); draw_cursor();
-        }
+static void refresh_tasks() {
+    static ritos_window_entry all[64];
+    int n = g_api->window_list(all, 64);
+    g_task_count = 0;
+    for (int i = 0; i < n && g_task_count < MAX_TASKS; i++) {
+        if (all[i].layer != RITOS_LAYER_NORMAL) continue;
+        g_tasks[g_task_count] = all[i];
+        g_task_icons[g_task_count] = rbx_icon(all[i].program);
+        g_task_count++;
     }
 }
 
-static void desktop_launch_handler(const char* title) {
-    if (g_desktop) g_desktop->load_and_run_app(title);
+/* Clear a window surface to transparent before painting it again */
+static void clear_window(int id) {
+    ritos_window_info info;
+    if (g_api->window_info(id, &info) && info.pixels)
+        memset(info.pixels, 0, (size_t)info.width * info.height * 4);
+}
+
+/* ── Painting ─────────────────────────────────────────────────────────── */
+
+static char appearance() {
+    int clen = 0;
+    const char* cfg = g_api->vfs_read_file(RITOS_APPEARANCE_FILE, &clen);
+    return (cfg && clen > 0) ? cfg[0] : 'W';
+}
+
+/* Desktop shortcut: 48px icon centred in its slot, label below */
+static void draw_icon_slot(int idx) {
+    const Shortcut& sc = g_shortcuts[idx];
+    int sx = slot_px(idx), sy = slot_py(idx);
+
+    if (idx == g_hover_icon) {
+        g_api->fb_fill_rounded_rect(sx, sy, SLOT_W - 8, SLOT_H - 6, 6, 0x33FFFFFFu);
+        g_api->fb_stroke_rounded_rect(sx, sy, SLOT_W - 8, SLOT_H - 6, 6, 0x40FFFFFFu);
+    }
+
+    int ix = sx + (SLOT_W - 8 - ICON_PX) / 2;
+    int iy = sy + 8;
+    if (sc.icon) {
+        g_api->fb_blit_argb_scaled(sc.icon, 32, 32, ix, iy, ICON_PX, ICON_PX);
+    } else {
+        g_api->fb_fill_rounded_rect(ix, iy, ICON_PX, ICON_PX, 8, fluent::ACCENT);
+        char ch[2] = { sc.label[0], '\0' };
+        int cw = g_api->fb_text_width(ch, RITOS_FONT_H2);
+        g_api->fb_draw_text(ch, ix + (ICON_PX - cw) / 2, iy + 10,
+                            RITOS_FONT_H2, 0xFFFFFFFFu);
+    }
+    /* Label centred below the icon with a soft shadow */
+    const char* lbl = sc.label;
+    int lw = g_api->fb_text_width(lbl, RITOS_FONT_SMALL);
+    int lx = sx + (SLOT_W - 8 - lw) / 2; if (lx < sx - 14) lx = sx - 14;
+    int ly = iy + ICON_PX + 6;
+    g_api->fb_draw_text(lbl, lx + 1, ly + 1, RITOS_FONT_SMALL, C_LABEL_SH);
+    g_api->fb_draw_text(lbl, lx,     ly,     RITOS_FONT_SMALL, C_LABEL);
+}
+
+static void draw_background() {
+    g_api->window_begin_paint(g_background, 0, 0);
+    g_last_appearance = appearance();
+    bool want_wallpaper = g_last_appearance != 'S';
+    if (!(want_wallpaper && g_api->fb_draw_wallpaper()))
+        g_api->fb_fill_rect(0, 0, g_sw, g_sh, C_DESK_SOLID);
+    for (int i = 0; i < g_shortcut_count; i++) draw_icon_slot(i);
+    g_api->window_present(g_background, 0, 0, 0, 0);
+}
+
+static void draw_panel() {
+    if (!g_taskbar) return;
+    clear_window(g_panel);
+    g_api->window_begin_paint(g_panel, 0, panel_y());
+    g_taskbar->draw(g_taskbar->instance);
+    g_api->window_present(g_panel, 0, 0, 0, 0);
+}
+
+static void draw_menu() {
+    if (!g_startmenu || !g_menu_open) return;
+    clear_window(g_menu);
+    g_api->window_begin_paint(g_menu, sm_x(), sm_y());
+    g_startmenu->draw(g_startmenu->instance);
+    g_api->window_present(g_menu, 0, 0, 0, 0);
+}
+
+static void set_menu(bool open) {
+    if (open == g_menu_open) return;
+    /* The click that dismissed the menu (on the start button) must not
+     * open it again right away */
+    if (open && g_api->uptime_ms() - g_menu_dismissed_at < 150) return;
+    g_menu_open = open;
+    if (open) {
+        draw_menu();
+        g_api->window_set_state(g_menu, RITOS_WINDOW_SHOW);
+    } else {
+        g_api->window_set_state(g_menu, RITOS_WINDOW_HIDE);
+    }
+    draw_panel();
+}
+
+/* ── What the taskbar and start menu modules see ──────────────────────── */
+
+static int  di_get_window_count()        { return g_task_count; }
+static const char* di_get_window_title(int i) { return (i >= 0 && i < g_task_count) ? g_tasks[i].title : ""; }
+static int  di_is_window_active(int i)   { return (i >= 0 && i < g_task_count && (g_tasks[i].flags & RITOS_WINDOW_FOCUSED)) ? 1 : 0; }
+static int  di_is_window_visible(int i)  { return (i >= 0 && i < g_task_count && (g_tasks[i].flags & RITOS_WINDOW_VISIBLE)) ? 1 : 0; }
+static int  di_is_window_minimized(int i){ return (i >= 0 && i < g_task_count && (g_tasks[i].flags & RITOS_WINDOW_MINIMIZED)) ? 1 : 0; }
+static void di_toggle_window(int i)      { if (i >= 0 && i < g_task_count) g_api->window_set_state(g_tasks[i].id, RITOS_WINDOW_TOGGLE); }
+static void di_launch_app(const char* t) { g_api->spawn(t); }
+static int  di_get_mouse_x()             { return g_mouse_x < 0 ? -1 : g_mouse_x / 8; }
+static int  di_get_mouse_y()             { return g_mouse_y < 0 ? -1 : g_mouse_y / 16; }
+static int  di_get_mouse_px_x()          { return g_mouse_x; }
+static int  di_get_mouse_px_y()          { return g_mouse_y; }
+static int  di_is_start_menu_open()      { return g_menu_open ? 1 : 0; }
+static void di_set_start_menu_open(int v){ set_menu(v != 0); }
+static const unsigned int* di_get_window_icon(int i) {
+    return (i >= 0 && i < g_task_count) ? (const unsigned int*)g_task_icons[i] : nullptr;
+}
+
+static Desktop_Interface g_di = {
+    .get_window_count    = di_get_window_count,
+    .get_window_title    = di_get_window_title,
+    .is_window_active    = di_is_window_active,
+    .is_window_visible   = di_is_window_visible,
+    .is_window_minimized = di_is_window_minimized,
+    .toggle_window       = di_toggle_window,
+    .launch_app          = di_launch_app,
+    .get_mouse_x         = di_get_mouse_x,
+    .get_mouse_y         = di_get_mouse_y,
+    .is_start_menu_open  = di_is_start_menu_open,
+    .set_start_menu_open = di_set_start_menu_open,
+    .get_mouse_px_x      = di_get_mouse_px_x,
+    .get_mouse_px_y      = di_get_mouse_px_y,
+    .get_window_icon     = di_get_window_icon,
+};
+
+/* ── Events ───────────────────────────────────────────────────────────── */
+
+static int icon_at(int x, int y) {
+    for (int i = 0; i < g_shortcut_count; i++) {
+        int sx = slot_px(i), sy = slot_py(i);
+        if (x >= sx && x < sx + SLOT_W - 8 && y >= sy && y < sy + SLOT_H - 6) return i;
+    }
+    return -1;
+}
+
+static void background_event(const ritos_event& ev) {
+    switch (ev.type) {
+    case RITOS_EVENT_MOUSE_MOVE:
+    case RITOS_EVENT_MOUSE_LEAVE: {
+        bool inside = ev.type == RITOS_EVENT_MOUSE_MOVE;
+        g_mouse_x = inside ? ev.x : -1;
+        g_mouse_y = inside ? ev.y : -1;
+        int hover = inside ? icon_at(ev.x, ev.y) : -1;
+        if (hover != g_hover_icon) {
+            g_hover_icon = hover;
+            draw_background();
+        }
+        break;
+    }
+    case RITOS_EVENT_MOUSE_DOWN: {
+        if (!(ev.key & 1)) break;
+        int i = icon_at(ev.x, ev.y);
+        if (i >= 0) g_api->spawn(g_shortcuts[i].target);
+        break;
+    }
+    }
+}
+
+static void panel_event(const ritos_event& ev) {
+    int sx = ev.x, sy = ev.y + panel_y();
+    switch (ev.type) {
+    case RITOS_EVENT_MOUSE_MOVE:
+        g_mouse_x = sx; g_mouse_y = sy;
+        draw_panel();
+        break;
+    case RITOS_EVENT_MOUSE_LEAVE:
+        g_mouse_x = g_mouse_y = -1;
+        draw_panel();
+        break;
+    case RITOS_EVENT_MOUSE_DOWN:
+        if (!(ev.key & 1)) break;
+        g_mouse_x = sx; g_mouse_y = sy;
+        if (g_taskbar) g_taskbar->handle_click(g_taskbar->instance, sx, sy);
+        draw_panel();
+        break;
+    case RITOS_EVENT_WINDOWS_CHANGED:
+        refresh_tasks();
+        draw_panel();
+        break;
+    }
+}
+
+static void menu_event(const ritos_event& ev) {
+    int sx = ev.x + sm_x(), sy = ev.y + sm_y();
+    switch (ev.type) {
+    case RITOS_EVENT_MOUSE_MOVE:
+        g_mouse_x = sx; g_mouse_y = sy;
+        draw_menu();
+        break;
+    case RITOS_EVENT_MOUSE_DOWN:
+        if (!(ev.key & 1) || !g_startmenu) break;
+        g_startmenu->handle_click(g_startmenu->instance, sx, sy);
+        draw_menu();
+        break;
+    case RITOS_EVENT_KEY:
+        if (ev.key == 27) { set_menu(false); break; }
+        if (g_startmenu) g_startmenu->handle_key(g_startmenu->instance, (char)ev.key);
+        draw_menu();
+        break;
+    case RITOS_EVENT_DISMISS:
+        g_menu_dismissed_at = g_api->uptime_ms();
+        set_menu(false);
+        break;
+    }
+}
+
+/* Once a second: the taskbar clock and a changed appearance setting */
+static void tick() {
+    int h = 0, m = 0, s = 0;
+    g_api->get_time(&h, &m, &s);
+    if (m != g_last_minute) {
+        g_last_minute = m;
+        draw_panel();
+    }
+    if (appearance() != g_last_appearance) draw_background();
+}
+
+static int create_window(int x, int y, int w, int h, int layer, uint32_t flags,
+                         const char* title) {
+    ritos_window_spec spec;
+    spec.x = x; spec.y = y; spec.width = w; spec.height = h;
+    spec.layer = layer;
+    spec.flags = flags;
+    spec.title = title;
+    return g_api->window_create(&spec);
 }
 
 extern "C" void _start(const RitOS_API* api) {
     g_api = api;
-    api->enable_double_buffer(1);
-    rit::System::set_launch_app_handler(desktop_launch_handler);
-    ritos::Window::set_desktop_interface(&g_di);
+    if (api->version < 3 || !api->fb_is_available()) return;
 
-    g_desktop = new Desktop();
-    g_desktop->init_modules(&g_di);
+    g_sw = api->fb_get_width();
+    g_sh = api->fb_get_height();
+    g_icon_rows = (g_sh - fluent::TASKBAR_H - GRID_Y0) / SLOT_H;
+    if (g_icon_rows < 1) g_icon_rows = 1;
 
-    g_desktop->draw();
-    g_desktop->draw_cursor();
-    api->flush();
+    if (!api->vfs_exists(RITOS_APPEARANCE_FILE))
+        api->vfs_write_file(RITOS_APPEARANCE_FILE, "W", 1);
+    load_shortcuts();
 
-    int prev_mx = g_desktop->get_mouse_px_x(), prev_my = g_desktop->get_mouse_px_y();
-    uint8_t prev_buttons=0;
-    bool was_hot=false;
-    int prev_sec=0;
-    { int h=0,m=0,s=0; api->get_time(&h,&m,&s); prev_sec=s; }
+    g_background = create_window(0, 0, g_sw, g_sh, RITOS_LAYER_BACKGROUND,
+                                 RITOS_WINDOW_VISIBLE | RITOS_WINDOW_OPAQUE, "Desktop");
+    g_panel = create_window(0, panel_y(), g_sw, fluent::TASKBAR_H, RITOS_LAYER_PANEL,
+                            RITOS_WINDOW_VISIBLE, "Taskbar");
+    g_menu = create_window(sm_x(), sm_y(), sm_w(), sm_h(), RITOS_LAYER_POPUP,
+                           0, "Start");
+    if (g_background < 0 || g_panel < 0 || g_menu < 0) return;
 
-    while (1) {
-        int mx=prev_mx, my=prev_my;
-        uint8_t buttons=prev_buttons;
-        bool had_input = false;
+    void* e;
+    e = api->load_rbx("/system/shell/taskbar.rbx");
+    if (e) g_taskbar = ((rbx_init_t)e)(api, &g_di);
+    e = api->load_rbx("/system/shell/start_menu.rbx");
+    if (e) g_startmenu = ((rbx_init_t)e)(api, &g_di);
 
-        if (api->poll_mouse_px(&mx, &my, &buttons)) {
-            had_input = true;
-            if (mx!=prev_mx || my!=prev_my || buttons!=prev_buttons) {
-                bool clicked = buttons != prev_buttons;
-                bool hot     = g_desktop->in_hot_zone(mx, my);
-                g_desktop->update_mouse(mx, my, buttons);
-                /* Full scene repaint only when something can have changed:
-                 * a click, an active drag, or pointer hover feedback.
-                 * Plain moves just slide the kernel cursor overlay. */
-                if (clicked || g_desktop->is_dragging() || hot || was_hot)
-                    g_desktop->draw();
-                g_desktop->draw_cursor();
-                api->flush();
-                was_hot = hot;
-                prev_mx=mx; prev_my=my; prev_buttons=buttons;
-            }
-        }
+    refresh_tasks();
+    draw_background();
+    draw_panel();
 
-        char key=0;
-        if (api->poll_keyboard(&key)) {
-            had_input = true;
-            if (key=='\t' && !g_desktop->start_menu_open()) {
-                g_desktop->cycle_focus();
-            } else if (key==27) {
-                if (g_desktop->start_menu_open()) {
-                    g_desktop->set_start_menu_open(0);
-                } else {
-                    ritos::Window* aw = g_desktop->get_active_window();
-                    if (aw) g_desktop->close_window(aw);
-                }
-            } else {
-                g_desktop->forward_key(key);
-            }
-            g_desktop->draw();
-            g_desktop->draw_cursor();
-            api->flush();
-        }
-
-        int ch=0,cm=0,cs=0;
-        api->get_time(&ch,&cm,&cs);
-        if (cs != prev_sec) {
-            g_desktop->draw_taskbar_tick();
-            g_desktop->draw_cursor();
-            api->flush();
-            prev_sec = cs;
-        }
-
-        /* Nothing to do: sleep until input arrives, waking a few times a
-         * second for the clock. Older kernels without wait_for_input get
-         * the old short spin. */
-        if (had_input) continue;          /* more may be queued */
-        if (api->version >= 2 && api->wait_for_input) {
-            api->wait_for_input(50);
-        } else {
-            for (volatile uint32_t i = 0; i < 40000; i++) __asm__ volatile("nop");
-        }
+    ritos_event ev;
+    for (;;) {
+        if (!api->wait_event(&ev, 1000)) { tick(); continue; }
+        if (ev.window == g_background)  background_event(ev);
+        else if (ev.window == g_panel)  panel_event(ev);
+        else if (ev.window == g_menu)   menu_event(ev);
     }
 }

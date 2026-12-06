@@ -110,6 +110,8 @@ OBJ = $(ARCH_OBJS) \
 
 # Objects shared by the apps
 APP_SHIM   = $(BUILD)/userspace/runtime/application_shim.o $(BUILD)/kernel/library/string.o
+# Turns an app module into a standalone program with its own window
+APP_HOST   = $(BUILD)/userspace/runtime/application_host.o
 GUI_WINDOW = $(BUILD)/userspace/libraries/graphical_interface/source/window.o
 GUI_APPS   = $(BUILD)/userspace/libraries/graphical_interface/source/application_windows.o $(GUI_WINDOW)
 
@@ -175,10 +177,13 @@ $(GEN)/wallpaper.o: $(GEN)/wallpaper.s
 	$(AS) $(ASFLAGS) $< -o $@
 
 # ── RBX packaging (next to the .elf in the app's build directory) ─────────
-# Most apps are GUI modules; desktop and console_shell are standalone
-# programs entered via _start (see RBX_TYPE_* in rit/rbx_format.h).
+# Apps, the desktop and console_shell are standalone programs entered via
+# _start; taskbar and start menu are modules the desktop loads into itself
+# (see RBX_TYPE_* in rit/rbx_format.h).
 $(BUILD)/userspace/shell/desktop/desktop.rbx:                   RBX_TYPE = program
 $(BUILD)/userspace/applications/console_shell/console_shell.rbx: RBX_TYPE = program
+# Every app is a standalone program (see userspace/runtime/application_host.cpp)
+$(foreach app,calculator text_editor file_manager calendar settings clock system_monitor terminal image_viewer,$(eval $(BUILD)/userspace/applications/$(app)/$(app).rbx: RBX_TYPE = program))
 
 # Apps with an icon get it embedded in their .rbx (32x32 ARGB)
 ICON_APPS = system_monitor calculator text_editor file_manager clock calendar settings terminal image_viewer
@@ -212,41 +217,41 @@ $(BUILD)/userspace/applications/console_shell/console_shell.elf: $(BUILD)/usersp
 	@mkdir -p $(@D)
 	$(LD) $(LDFLAGS_APP) -Ttext $(console_shell_ADDR) -e _start -o $@ $^
 
-$(BUILD)/userspace/applications/calculator/calculator.elf: $(BUILD)/userspace/applications/calculator/main.o $(GUI_APPS) $(APP_SHIM)
+$(BUILD)/userspace/applications/calculator/calculator.elf: $(BUILD)/userspace/applications/calculator/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(calculator_ADDR) -e rbx_module_init -o $@ $^
+	$(LD) $(LDFLAGS_APP) -Ttext $(calculator_ADDR) -e _start -o $@ $^
 
-$(BUILD)/userspace/applications/text_editor/text_editor.elf: $(BUILD)/userspace/applications/text_editor/main.o $(GUI_APPS) $(APP_SHIM)
+$(BUILD)/userspace/applications/text_editor/text_editor.elf: $(BUILD)/userspace/applications/text_editor/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(text_editor_ADDR) -e rbx_module_init -o $@ $^
+	$(LD) $(LDFLAGS_APP) -Ttext $(text_editor_ADDR) -e _start -o $@ $^
 
-$(BUILD)/userspace/applications/file_manager/file_manager.elf: $(BUILD)/userspace/applications/file_manager/main.o $(GUI_WINDOW) $(APP_SHIM)
+$(BUILD)/userspace/applications/file_manager/file_manager.elf: $(BUILD)/userspace/applications/file_manager/main.o $(APP_HOST) $(GUI_WINDOW) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(file_manager_ADDR) -e rbx_module_init -o $@ $^
+	$(LD) $(LDFLAGS_APP) -Ttext $(file_manager_ADDR) -e _start -o $@ $^
 
-$(BUILD)/userspace/applications/calendar/calendar.elf: $(BUILD)/userspace/applications/calendar/main.o $(GUI_APPS) $(APP_SHIM)
+$(BUILD)/userspace/applications/calendar/calendar.elf: $(BUILD)/userspace/applications/calendar/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(calendar_ADDR) -e rbx_module_init -o $@ $^
+	$(LD) $(LDFLAGS_APP) -Ttext $(calendar_ADDR) -e _start -o $@ $^
 
-$(BUILD)/userspace/applications/settings/settings.elf: $(BUILD)/userspace/applications/settings/main.o $(GUI_APPS) $(APP_SHIM)
+$(BUILD)/userspace/applications/settings/settings.elf: $(BUILD)/userspace/applications/settings/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(settings_ADDR) -e rbx_module_init -o $@ $^
+	$(LD) $(LDFLAGS_APP) -Ttext $(settings_ADDR) -e _start -o $@ $^
 
-$(BUILD)/userspace/applications/clock/clock.elf: $(BUILD)/userspace/applications/clock/main.o $(GUI_APPS) $(APP_SHIM)
+$(BUILD)/userspace/applications/clock/clock.elf: $(BUILD)/userspace/applications/clock/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(clock_ADDR) -e rbx_module_init -o $@ $^
+	$(LD) $(LDFLAGS_APP) -Ttext $(clock_ADDR) -e _start -o $@ $^
 
-$(BUILD)/userspace/applications/system_monitor/system_monitor.elf: $(BUILD)/userspace/applications/system_monitor/main.o $(GUI_APPS) $(APP_SHIM)
+$(BUILD)/userspace/applications/system_monitor/system_monitor.elf: $(BUILD)/userspace/applications/system_monitor/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(system_monitor_ADDR) -e rbx_module_init -o $@ $^
+	$(LD) $(LDFLAGS_APP) -Ttext $(system_monitor_ADDR) -e _start -o $@ $^
 
-$(BUILD)/userspace/applications/terminal/terminal.elf: $(BUILD)/userspace/applications/terminal/main.o $(GUI_WINDOW) $(APP_SHIM)
+$(BUILD)/userspace/applications/terminal/terminal.elf: $(BUILD)/userspace/applications/terminal/main.o $(APP_HOST) $(GUI_WINDOW) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(terminal_ADDR) -e rbx_module_init -o $@ $^
+	$(LD) $(LDFLAGS_APP) -Ttext $(terminal_ADDR) -e _start -o $@ $^
 
-$(BUILD)/userspace/applications/image_viewer/image_viewer.elf: $(BUILD)/userspace/applications/image_viewer/main.o $(GUI_WINDOW) $(APP_SHIM)
+$(BUILD)/userspace/applications/image_viewer/image_viewer.elf: $(BUILD)/userspace/applications/image_viewer/main.o $(APP_HOST) $(GUI_WINDOW) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(image_viewer_ADDR) -e rbx_module_init -o $@ $^
+	$(LD) $(LDFLAGS_APP) -Ttext $(image_viewer_ADDR) -e _start -o $@ $^
 
 clean:
 	rm -rf $(BUILD)

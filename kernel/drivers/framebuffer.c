@@ -29,6 +29,25 @@ static fbrect_t g_stale[2];       /* per-page region older than g_back */
 static int g_dx0, g_dy0, g_dx1, g_dy1;   /* inclusive-exclusive */
 static int g_dirty = 0;
 
+/* Drawing target: the screen back buffer, or a window surface */
+static int       g_target_active = 0;
+static uint32_t* g_screen_back = 0;
+static int       g_screen_w = 0, g_screen_h = 0;
+static int       g_saved_dirty, g_saved_dx0, g_saved_dy0, g_saved_dx1, g_saved_dy1;
+static int       g_origin_x = 0, g_origin_y = 0;
+
+/* Compositor clip (screen coordinates, exclusive end) */
+static int g_clip_on = 0;
+static int g_cx0, g_cy0, g_cx1, g_cy1;
+
+static void clip_span(int* x1, int* y1, int* x2, int* y2) {
+    if (!g_clip_on) return;
+    if (*x1 < g_cx0) *x1 = g_cx0;
+    if (*y1 < g_cy0) *y1 = g_cy0;
+    if (*x2 > g_cx1) *x2 = g_cx1;
+    if (*y2 > g_cy1) *y2 = g_cy1;
+}
+
 static void mark(int x, int y, int w, int h) {
     if (w <= 0 || h <= 0) return;
     int x1 = x + w, y1 = y + h;
@@ -141,6 +160,7 @@ void fb_fill_rect(int x, int y, int w, int h, uint32_t argb) {
     int y1 = y < 0 ? 0 : y;
     int x2 = x + w; if (x2 > g_w) x2 = g_w;
     int y2 = y + h; if (y2 > g_h) y2 = g_h;
+    clip_span(&x1, &y1, &x2, &y2);
     for (int py = y1; py < y2; py++) {
         uint32_t* row = g_back + py * g_w;
         for (int px = x1; px < x2; px++) row[px] = c;
@@ -156,6 +176,7 @@ void fb_fill_rect_blend(int x, int y, int w, int h, uint32_t argb) {
     int x1 = x < 0 ? 0 : x, y1 = y < 0 ? 0 : y;
     int x2 = x+w; if (x2 > g_w) x2 = g_w;
     int y2 = y+h; if (y2 > g_h) y2 = g_h;
+    clip_span(&x1, &y1, &x2, &y2);
     for (int py = y1; py < y2; py++) {
         uint32_t* row = g_back + py * g_w;
         for (int px = x1; px < x2; px++)
@@ -408,6 +429,7 @@ void fb_shadow_rounded_rect(int x, int y, int w, int h, int r,
     if (y0 < 0) y0 = 0;
     if (x1 > g_w) x1 = g_w;
     if (y1 > g_h) y1 = g_h;
+    clip_span(&x0, &y0, &x1, &y1);
 
     /* Inner edges of the rounded-rect "core" the distance is measured to */
     int ix0 = (x + r) * 256, ix1 = (x + w - r) * 256;
@@ -566,8 +588,12 @@ int fb_draw_wallpaper(void) {
     int wh = (int)g_wallpaper_blob[1];
     if (ww <= 0 || wh <= 0) return 0;
 
+    /* The cache always has the size of the screen, whatever the target */
+    int sw = g_target_active ? g_screen_w : g_w;
+    int sh = g_target_active ? g_screen_h : g_h;
+
     if (!g_wp_cache_ok) {
-        g_wp_cache = (uint32_t*)kmalloc((size_t)g_w * g_h * 4);
+        g_wp_cache = (uint32_t*)kmalloc((size_t)sw * sh * 4);
         if (!g_wp_cache) return 0;
         const uint32_t* src = g_wallpaper_blob + 2;
         /* Cover-fit: scale up so both axes are filled, crop the overflow,
@@ -576,29 +602,41 @@ int fb_draw_wallpaper(void) {
         int crop_x = 0, crop_y = 0;
         /* All products stay below 2^31 (source/screen dims are a few
          * thousand), so plain 32-bit math avoids libgcc 64-bit division */
-        if (ww * g_h >= g_w * wh) {
+        if (ww * sh >= sw * wh) {
             /* source is wider: fit height, crop left/right */
-            sy_step = ((uint32_t)wh << 16) / g_h;
+            sy_step = ((uint32_t)wh << 16) / sh;
             sx_step = sy_step;
-            crop_x = (ww - g_w * wh / g_h) / 2;
+            crop_x = (ww - sw * wh / sh) / 2;
         } else {
             /* source is taller: fit width, crop top/bottom */
-            sx_step = ((uint32_t)ww << 16) / g_w;
+            sx_step = ((uint32_t)ww << 16) / sw;
             sy_step = sx_step;
-            crop_y = (wh - g_h * ww / g_w) / 2;
+            crop_y = (wh - sh * ww / sw) / 2;
         }
-        for (int y = 0; y < g_h; y++) {
+        for (int y = 0; y < sh; y++) {
             uint32_t fy = ((uint32_t)crop_y << 16) + (uint32_t)y * sy_step;
-            uint32_t* drow = g_wp_cache + (size_t)y * g_w;
+            uint32_t* drow = g_wp_cache + (size_t)y * sw;
             uint32_t fx = (uint32_t)crop_x << 16;
-            for (int x = 0; x < g_w; x++, fx += sx_step) {
+            for (int x = 0; x < sw; x++, fx += sx_step) {
                 drow[x] = bilinear(src, ww, wh, fx, fy) | 0xFF000000u;
             }
         }
         g_wp_cache_ok = 1;
     }
 
-    memcpy(g_back, g_wp_cache, (size_t)g_w * g_h * 4);
+    /* Copy the part of the screen-sized picture this target covers */
+    int ox = g_target_active ? g_origin_x : 0;
+    int oy = g_target_active ? g_origin_y : 0;
+    for (int y = 0; y < g_h; y++) {
+        int sy = y + oy;
+        if (sy < 0 || sy >= sh) continue;
+        int x0 = 0, x1 = g_w;
+        if (x0 + ox < 0) x0 = -ox;
+        if (x1 + ox > sw) x1 = sw - ox;
+        if (x0 >= x1) continue;
+        memcpy(g_back + (size_t)y * g_w + x0,
+               g_wp_cache + (size_t)sy * sw + x0 + ox, (size_t)(x1 - x0) * 4);
+    }
     mark(0, 0, g_w, g_h);
     return 1;
 }
@@ -686,7 +724,7 @@ static void cursor_stamp(int page) {
 }
 
 void fb_flush(void) {
-    if (!g_ready || !g_back || !g_fb) return;
+    if (!g_ready || !g_back || !g_fb || g_target_active) return;
 
     int cursor_moved = g_cur_drawn &&
         (g_cur_drawn_x != g_cur_x || g_cur_drawn_y != g_cur_y);
@@ -725,4 +763,69 @@ void fb_flush(void) {
     }
 
     cursor_stamp(0);
+}
+
+/* ─── Drawing targets ────────────────────────────────────────────────── */
+void fb_target_set(uint32_t* pixels, int width, int height, int origin_x, int origin_y) {
+    if (!g_ready || !pixels || width <= 0 || height <= 0) return;
+    if (!g_target_active) {
+        g_screen_back = g_back; g_screen_w = g_w; g_screen_h = g_h;
+        g_saved_dirty = g_dirty;
+        g_saved_dx0 = g_dx0; g_saved_dy0 = g_dy0;
+        g_saved_dx1 = g_dx1; g_saved_dy1 = g_dy1;
+        g_target_active = 1;
+    }
+    g_back = pixels; g_w = width; g_h = height;
+    g_origin_x = origin_x; g_origin_y = origin_y;
+    g_dirty = 0;
+}
+
+void fb_target_reset(void) {
+    if (!g_target_active) return;
+    g_back = g_screen_back; g_w = g_screen_w; g_h = g_screen_h;
+    g_dirty = g_saved_dirty;
+    g_dx0 = g_saved_dx0; g_dy0 = g_saved_dy0;
+    g_dx1 = g_saved_dx1; g_dy1 = g_saved_dy1;
+    g_target_active = 0;
+}
+
+int fb_screen_width(void)  { return g_target_active ? g_screen_w : g_w; }
+int fb_screen_height(void) { return g_target_active ? g_screen_h : g_h; }
+
+/* ─── Compositor helpers ─────────────────────────────────────────────── */
+void fb_set_clip(int x0, int y0, int x1, int y1) {
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > g_w) x1 = g_w;
+    if (y1 > g_h) y1 = g_h;
+    g_cx0 = x0; g_cy0 = y0; g_cx1 = x1; g_cy1 = y1;
+    g_clip_on = 1;
+}
+
+void fb_clear_clip(void) { g_clip_on = 0; }
+
+void fb_compose_surface(const uint32_t* src, int sw, int sh,
+                        int x, int y, int opaque) {
+    if (!g_ready || !src || sw <= 0 || sh <= 0) return;
+    int x1 = x < 0 ? 0 : x, y1 = y < 0 ? 0 : y;
+    int x2 = x + sw; if (x2 > g_w) x2 = g_w;
+    int y2 = y + sh; if (y2 > g_h) y2 = g_h;
+    clip_span(&x1, &y1, &x2, &y2);
+    if (x1 >= x2 || y1 >= y2) return;
+    for (int py = y1; py < y2; py++) {
+        const uint32_t* srow = src + (size_t)(py - y) * sw + (x1 - x);
+        uint32_t* drow = g_back + (size_t)py * g_w + x1;
+        int n = x2 - x1;
+        if (opaque) {
+            memcpy(drow, srow, (size_t)n * 4);
+            continue;
+        }
+        for (int i = 0; i < n; i++) {
+            uint32_t p = srow[i];
+            uint32_t a = p >> 24;
+            if (a == 255)   drow[i] = p;
+            else if (a)     drow[i] = fb_blend_pixel(drow[i], p);
+        }
+    }
+    mark(x1, y1, x2 - x1, y2 - y1);
 }

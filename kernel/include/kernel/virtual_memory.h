@@ -30,6 +30,12 @@ void             vm_space_activate(address_space_t* space);
 int  vm_map_user(address_space_t* space, uint32_t address, uint32_t size,
                  int writable);
 
+/* Map frames the kernel owns (e.g. a window surface) into a user space.
+ * They are never freed with the space; the owner releases them. */
+int  vm_map_shared(address_space_t* space, uint32_t address,
+                   uint32_t physical, uint32_t size);
+void vm_unmap_shared(address_space_t* space, uint32_t address, uint32_t size);
+
 /* Release user pages in [address, address+size). */
 void vm_unmap_user(address_space_t* space, uint32_t address, uint32_t size);
 

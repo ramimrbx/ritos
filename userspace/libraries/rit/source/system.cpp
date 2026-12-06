@@ -14,6 +14,8 @@
 #include <kernel/virtual_memory.h>
 #include <kernel/physical_memory.h>
 #include <kernel/user_layout.h>
+#include <kernel/window_server.h>
+#include <kernel/syscall.h>
 
 namespace rit {
 
@@ -431,6 +433,54 @@ static uint32_t api_cpu_load_permille() {
 }
 static int api_process_count() { return process_count(); }
 
+/* ── Programs (API version 3) ──────────────────────────────────────────── */
+
+static bool same(const char* a, const char* b) {
+	int i = 0;
+	while (a[i] && a[i] == b[i]) i++;
+	return a[i] == b[i];
+}
+
+/* App names used by shortcuts, the terminal and older programs */
+static const char* resolve_program(const char* name) {
+	static const struct { const char* name; const char* path; } k_apps[] = {
+		{ "Calculator",     "/system/executables/calculator.rbx" },
+		{ "Calc",           "/system/executables/calculator.rbx" },
+		{ "Text Editor",    "/system/executables/text_editor.rbx" },
+		{ "Editor",         "/system/executables/text_editor.rbx" },
+		{ "File Explorer",  "/system/executables/file_manager.rbx" },
+		{ "File Manager",   "/system/executables/file_manager.rbx" },
+		{ "Files",          "/system/executables/file_manager.rbx" },
+		{ "Clock",          "/system/executables/clock.rbx" },
+		{ "Calendar",       "/system/executables/calendar.rbx" },
+		{ "Calen",          "/system/executables/calendar.rbx" },
+		{ "Settings",       "/system/executables/settings.rbx" },
+		{ "Config",         "/system/executables/settings.rbx" },
+		{ "Terminal",       "/system/executables/terminal.rbx" },
+		{ "Term",           "/system/executables/terminal.rbx" },
+		{ "System Monitor", "/system/executables/system_monitor.rbx" },
+		{ "Monitor",        "/system/executables/system_monitor.rbx" },
+		{ "Image Viewer",   "/system/executables/image_viewer.rbx" },
+		{ "ImgView",        "/system/executables/image_viewer.rbx" },
+	};
+	if (!name) return nullptr;
+	if (name[0] == '/') return name;
+	for (unsigned i = 0; i < sizeof(k_apps) / sizeof(k_apps[0]); i++)
+		if (same(name, k_apps[i].name)) return k_apps[i].path;
+	return nullptr;
+}
+
+static int api_spawn(const char* name_or_path) {
+	const char* path = resolve_program(name_or_path);
+	if (!path || !rit::VFS::exists(path)) return -1;
+	/* One window per app: a running app comes to the front instead */
+	int running = process_find_by_program(path);
+	if (running > 0 && window_activate_program(running)) return running;
+	return process_spawn(path, syscall_gate_table());
+}
+
+static void api_exit_program(int code) { process_exit_current(code); }
+
 static const RitOS_API g_api_table = {
 	.version = RITOS_API_VERSION,
 	.print = api_print,
@@ -497,6 +547,18 @@ static const RitOS_API g_api_table = {
 	.memory_free = api_memory_free,
 	.cpu_load_permille = api_cpu_load_permille,
 	.process_count = api_process_count,
+	.window_create = window_create,
+	.window_destroy = window_destroy,
+	.window_info = window_info,
+	.window_begin_paint = window_begin_paint,
+	.window_present = window_present,
+	.window_set_state = window_set_state,
+	.window_set_title = window_set_title,
+	.window_move = window_move,
+	.window_list = window_list,
+	.wait_event = window_wait_event,
+	.spawn = api_spawn,
+	.exit_program = api_exit_program,
 };
 
 namespace rit {

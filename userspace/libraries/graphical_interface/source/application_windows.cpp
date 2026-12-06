@@ -60,7 +60,7 @@ void SystemMonitorWindow::draw() {
 	int cy = by + 28;
 	card(bx, cy, bw, 130);
 	const char* labels[] = { "OS name", "CPU architecture", "Compiler", "Filesystem" };
-	const char* vals[]   = { "RitOS v0.5.0", "x86 (32-bit)", "gcc-elf (C++)", "RAM VirtFS" };
+	const char* vals[]   = { "RitOS v0.6.0", "x86 (32-bit)", "gcc-elf (C++)", "RAM VirtFS" };
 	for (int i = 0; i < 4; i++) {
 		fluent::text(labels[i], fluent::TEXT_SEC, bx + 16, cy + 14 + i * 28);
 		fluent::text(vals[i],   fluent::TEXT,     bx + bw / 2, cy + 14 + i * 28);
@@ -534,7 +534,7 @@ void SettingsWindow::draw() {
 	} else {
 		card(cx, cy, cw, 130);
 		fluent::text("RitOS", fluent::TEXT, cx + 16, cy + 14);
-		fluent::text("Version 0.5.0", fluent::TEXT_SEC, cx + 16, cy + 38);
+		fluent::text("Version 0.6.0", fluent::TEXT_SEC, cx + 16, cy + 38);
 		fluent::text("A hobby operating system for x86", fluent::TEXT_SEC, cx + 16, cy + 62);
 		fluent::text("Fluent UI shell over a RAM filesystem", fluent::TEXT_SEC, cx + 16, cy + 86);
 	}

@@ -9,9 +9,80 @@ extern "C" {
 #endif
 
 /* Version 2 adds time, waiting and system information at the end of the
- * table. New fields are only ever appended, so older programs keep
- * working. */
-#define RITOS_API_VERSION 2
+ * table; version 3 adds windows, events and starting programs. New fields
+ * are only ever appended, so older programs keep working. */
+#define RITOS_API_VERSION 3
+
+/* ── Windows (version 3) ─────────────────────────────────────────────────
+ * Every program draws into its own window surface; the system compositor
+ * puts the surfaces on screen. Layers stack bottom to top. */
+#define RITOS_LAYER_BACKGROUND 0   /* desktop wallpaper and icons      */
+#define RITOS_LAYER_NORMAL     1   /* application windows              */
+#define RITOS_LAYER_PANEL      2   /* taskbar: always above apps       */
+#define RITOS_LAYER_POPUP      3   /* menus: above everything          */
+
+/* Window flags (ritos_window_spec.flags, ritos_window_info.flags) */
+#define RITOS_WINDOW_VISIBLE   0x01u
+#define RITOS_WINDOW_MINIMIZED 0x02u
+#define RITOS_WINDOW_MAXIMIZED 0x04u
+#define RITOS_WINDOW_FOCUSED   0x08u
+#define RITOS_WINDOW_SHADOW    0x10u   /* soft drop shadow, rounded corners */
+#define RITOS_WINDOW_OPAQUE    0x20u   /* no transparent pixels: faster    */
+
+/* Actions for window_set_state */
+#define RITOS_WINDOW_SHOW       1
+#define RITOS_WINDOW_HIDE       2
+#define RITOS_WINDOW_MINIMIZE   3
+#define RITOS_WINDOW_ACTIVATE   4   /* restore if minimized, raise, focus */
+#define RITOS_WINDOW_TOGGLE     5   /* taskbar click: activate or minimize */
+#define RITOS_WINDOW_MAXIMIZE   6
+#define RITOS_WINDOW_RESTORE    7   /* leave the maximized state          */
+#define RITOS_WINDOW_BEGIN_MOVE 8   /* follow the pointer until release   */
+#define RITOS_WINDOW_CLOSE      9   /* ask the owner to close             */
+
+typedef struct ritos_window_spec {
+	int         x, y, width, height;   /* screen position and size, pixels */
+	int         layer;                 /* RITOS_LAYER_*                    */
+	uint32_t    flags;                 /* RITOS_WINDOW_VISIBLE | ...       */
+	const char* title;
+} ritos_window_spec;
+
+typedef struct ritos_window_info {
+	int       x, y, width, height;
+	uint32_t* pixels;                  /* width*height ARGB, row after row */
+	uint32_t  flags;
+} ritos_window_info;
+
+typedef struct ritos_window_entry {
+	int      id;
+	int      pid;
+	int      layer;
+	uint32_t flags;
+	char     title[48];
+	char     program[64];              /* path of the .rbx that owns it    */
+} ritos_window_entry;
+
+/* Events (wait_event) */
+#define RITOS_EVENT_MOUSE_MOVE      1   /* x, y in window coordinates      */
+#define RITOS_EVENT_MOUSE_DOWN      2   /* buttons: now held; key: changed */
+#define RITOS_EVENT_MOUSE_UP        3
+#define RITOS_EVENT_MOUSE_LEAVE     4
+#define RITOS_EVENT_KEY             5   /* key: character                  */
+#define RITOS_EVENT_FOCUS           6
+#define RITOS_EVENT_BLUR            7
+#define RITOS_EVENT_RESIZE          8   /* x, y: new size; key: 1 if maximized */
+#define RITOS_EVENT_CLOSE           9   /* the user asked to close         */
+#define RITOS_EVENT_WINDOWS_CHANGED 10  /* (panels) the window list changed */
+#define RITOS_EVENT_DISMISS         11  /* (popups) clicked elsewhere      */
+
+typedef struct ritos_event {
+	uint32_t type;
+	int      window;
+	int      x, y;
+	uint32_t buttons;
+	uint32_t key;
+	uint32_t time_ms;
+} ritos_event;
 
 struct RitOS_API {
 	uint32_t version;
@@ -145,6 +216,30 @@ struct RitOS_API {
 	uint32_t (*cpu_load_permille)(void);
 	/* Running programs */
 	int (*process_count)(void);
+
+	// ── Version 3: windows, events, programs ──────────────────────────────
+	/* Create a window; returns its id or -1 */
+	int  (*window_create)(const ritos_window_spec* spec);
+	void (*window_destroy)(int id);
+	/* Position, size and the address of the window's pixels */
+	int  (*window_info)(int id, ritos_window_info* out);
+	/* Send all following drawing calls into this window. origin is the
+	 * screen point the drawing coordinates are relative to (0,0 = the
+	 * window's own top-left corner). */
+	int  (*window_begin_paint)(int id, int origin_x, int origin_y);
+	/* Show what was drawn; w/h 0 means the whole window */
+	void (*window_present)(int id, int x, int y, int w, int h);
+	int  (*window_set_state)(int id, int action);
+	void (*window_set_title)(int id, const char* title);
+	int  (*window_move)(int id, int x, int y);
+	/* All windows, oldest first; returns the count */
+	int  (*window_list)(ritos_window_entry* out, int max);
+	/* Next event for this program; timeout 0 waits forever. 1 = got one */
+	int  (*wait_event)(ritos_event* out, uint32_t timeout_ms);
+	/* Start a program by path or app name; an open app is brought to the
+	 * front instead. Returns the process id or -1. */
+	int  (*spawn)(const char* name_or_path);
+	void (*exit_program)(int code);
 };
 
 /* System font faces (Instrument Sans, baked at build time) */

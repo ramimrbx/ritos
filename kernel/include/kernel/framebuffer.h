@@ -72,6 +72,24 @@ void fb_clear_back(uint32_t argb);
  * (tear-free); otherwise only the dirty region is copied to the front. */
 void fb_flush(void);
 
+/* ── Drawing targets ──────────────────────────────────────────────────
+ * Primitives normally draw into the screen's back buffer. A window
+ * surface can be made the target instead; origin is the screen point its
+ * top-left corner stands for (used by the wallpaper). fb_flush does
+ * nothing while a surface is the target. */
+void fb_target_set(uint32_t* pixels, int width, int height, int origin_x, int origin_y);
+void fb_target_reset(void);
+int  fb_screen_width(void);
+int  fb_screen_height(void);
+
+/* ── Compositor helpers (screen target only) ────────────────────────── */
+void fb_set_clip(int x0, int y0, int x1, int y1);   /* exclusive end */
+void fb_clear_clip(void);
+/* Put a window surface on screen at (x,y), honouring the clip; opaque
+ * surfaces are copied row by row, others alpha-blended. */
+void fb_compose_surface(const uint32_t* pixels, int width, int height,
+                        int x, int y, int opaque);
+
 /* ─── Hardware-style cursor overlay ──────────────────────────────────── */
 /* The cursor is stamped straight into video memory at flush time, never
  * into the back buffer, so moving it does not require redrawing the
@@ -98,11 +116,23 @@ static inline uint32_t fb_blend_pixel(uint32_t dst, uint32_t src) {
     uint32_t sa = (src >> 24) & 0xFF;
     if (sa == 0)   return dst;
     if (sa == 255) return (src & 0x00FFFFFF) | 0xFF000000u;
-    uint32_t da = 255 - sa;
-    uint32_t r = ((src >> 16 & 0xFF) * sa + (dst >> 16 & 0xFF) * da) / 255;
-    uint32_t g = ((src >>  8 & 0xFF) * sa + (dst >>  8 & 0xFF) * da) / 255;
-    uint32_t b = ((src       & 0xFF) * sa + (dst       & 0xFF) * da) / 255;
-    return 0xFF000000u | (r << 16) | (g << 8) | b;
+    uint32_t dst_a = (dst >> 24) & 0xFF;
+    if (dst_a == 255) {
+        uint32_t da = 255 - sa;
+        uint32_t r = ((src >> 16 & 0xFF) * sa + (dst >> 16 & 0xFF) * da) / 255;
+        uint32_t g = ((src >>  8 & 0xFF) * sa + (dst >>  8 & 0xFF) * da) / 255;
+        uint32_t b = ((src       & 0xFF) * sa + (dst       & 0xFF) * da) / 255;
+        return 0xFF000000u | (r << 16) | (g << 8) | b;
+    }
+    /* Drawing onto a (partly) transparent window surface: proper "over"
+     * so the compositor can blend the result onto what lies beneath. */
+    if (dst_a == 0) return src;
+    uint32_t keep = dst_a * (255 - sa) / 255;          /* dst weight */
+    uint32_t out_a = sa + keep;
+    uint32_t r = ((src >> 16 & 0xFF) * sa + (dst >> 16 & 0xFF) * keep) / out_a;
+    uint32_t g = ((src >>  8 & 0xFF) * sa + (dst >>  8 & 0xFF) * keep) / out_a;
+    uint32_t b = ((src       & 0xFF) * sa + (dst       & 0xFF) * keep) / out_a;
+    return (out_a << 24) | (r << 16) | (g << 8) | b;
 }
 
 /* VGA 16-colour to 32-bit ARGB mapping */

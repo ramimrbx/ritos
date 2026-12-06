@@ -45,6 +45,8 @@ static void panic_line(const char* text, int font, uint32_t colour) {
 
 static void panic_begin(const char* title, const char* detail) {
 	__asm__ volatile("cli");
+	fb_target_reset();          /* draw on the screen, wherever we were */
+	fb_clear_clip();
 	debug_log("\n*** KERNEL PANIC ***\n");
 	if (fb_is_available()) {
 		fb_clear_back(0xFF1A2238u);

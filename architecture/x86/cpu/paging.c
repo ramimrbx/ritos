@@ -23,6 +23,7 @@
 #define PTE_WRITE    0x002u
 #define PTE_USER     0x004u
 #define PDE_LARGE    0x080u
+#define PTE_SHARED   0x200u   /* available bit: frame owned by the kernel */
 #define FRAME_MASK   0xFFFFF000u
 
 #define LARGE_PAGE   0x400000u
@@ -115,7 +116,8 @@ void vm_space_destroy(address_space_t* space) {
 		if (!(pde & PTE_PRESENT)) continue;
 		uint32_t* table = (uint32_t*)(pde & FRAME_MASK);
 		for (uint32_t j = 0; j < 1024; j++)
-			if (table[j] & PTE_PRESENT) pmm_free_frame(table[j] & FRAME_MASK);
+			if ((table[j] & PTE_PRESENT) && !(table[j] & PTE_SHARED))
+				pmm_free_frame(table[j] & FRAME_MASK);
 		pmm_free_frame((uint32_t)table);
 	}
 	pmm_free_frame((uint32_t)space->directory);
@@ -170,7 +172,38 @@ void vm_unmap_user(address_space_t* space, uint32_t address, uint32_t size) {
 		if (!table) continue;
 		uint32_t* pte = &table[PTE_INDEX(a)];
 		if (*pte & PTE_PRESENT) {
+			if (!(*pte & PTE_SHARED)) pmm_free_frame(*pte & FRAME_MASK);
+			*pte = 0;
+			if (space == g_active) invalidate_page(a);
+		}
+	}
+}
+
+int vm_map_shared(address_space_t* space, uint32_t address,
+                  uint32_t physical, uint32_t size) {
+	if (!vm_is_user_range(address, size)) return 0;
+	for (uint32_t off = 0; off < size; off += PAGE_SIZE) {
+		uint32_t a = (address & FRAME_MASK) + off;
+		uint32_t* table = table_for(space, a, 1);
+		if (!table) return 0;
+		uint32_t* pte = &table[PTE_INDEX(a)];
+		if ((*pte & PTE_PRESENT) && !(*pte & PTE_SHARED))
 			pmm_free_frame(*pte & FRAME_MASK);
+		*pte = ((physical & FRAME_MASK) + off) | PTE_PRESENT | PTE_USER |
+		       PTE_WRITE | PTE_SHARED;
+		if (space == g_active) invalidate_page(a);
+	}
+	return 1;
+}
+
+void vm_unmap_shared(address_space_t* space, uint32_t address, uint32_t size) {
+	if (!vm_is_user_range(address, size)) return;
+	for (uint32_t off = 0; off < size; off += PAGE_SIZE) {
+		uint32_t a = (address & FRAME_MASK) + off;
+		uint32_t* table = table_for(space, a, 0);
+		if (!table) continue;
+		uint32_t* pte = &table[PTE_INDEX(a)];
+		if (*pte & PTE_SHARED) {
 			*pte = 0;
 			if (space == g_active) invalidate_page(a);
 		}

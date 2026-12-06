@@ -30,6 +30,7 @@ typedef enum {
 	THREAD_RUNNING,
 	THREAD_SLEEPING,        /* until wake_tick */
 	THREAD_WAITING_INPUT,   /* until input arrives or wake_tick */
+	THREAD_WAITING_EVENT,   /* until its process is signalled or wake_tick */
 	THREAD_DEAD
 } thread_state_t;
 
@@ -74,6 +75,19 @@ const char* scheduler_current_name(void);
 /* Program heap end for the current process (brk). Returns the new end, or
  * the unchanged end when the request cannot be met. */
 uint32_t process_set_heap_end(uint32_t new_end);
+
+/* Events for programs: a process sleeps in scheduler_wait_event until
+ * scheduler_signal_process wakes it (or the timeout passes). Returns 1 when
+ * signalled. */
+int  scheduler_wait_event(uint32_t timeout_ms);
+void scheduler_signal_process(int pid);
+
+/* Which window the current process draws into (window server) */
+void process_set_paint_target(int window, int origin_x, int origin_y);
+int  process_get_paint_target(int* origin_x, int* origin_y);
+
+int  process_program_path(int pid, char* out, int max);
+int  process_find_by_program(const char* path);   /* pid or -1 */
 
 /* Statistics for the system monitor */
 uint32_t scheduler_idle_permille(void);   /* idle share of the last second */

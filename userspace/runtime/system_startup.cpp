@@ -8,13 +8,14 @@
 #include <kernel/scheduler.h>
 #include <kernel/syscall.h>
 #include <kernel/framebuffer.h>
+#include <kernel/window_server.h>
 
 /*
  * Bring-up of the user environment and the supervisor that keeps it alive.
  *
  * The desktop (or the console shell in NOGUI builds) runs as an ordinary
- * user process. If it crashes, only that process ends: the kernel notices,
- * tells the user and starts it again.
+ * user process like every app. If it crashes, only that process ends: the
+ * kernel notices and starts it again, while open apps keep running.
  */
 
 #ifdef NOGUI
@@ -27,19 +28,6 @@ static const char* const SHELL_PATH = "/system/shell/desktop.rbx";
  * start at all; stop instead of looping forever. */
 static const int      MAX_QUICK_RESTARTS = 5;
 static const uint32_t RESTART_WINDOW_MS  = 30000;
-
-static void show_restart_notice() {
-	if (!fb_is_available()) return;
-	int sw = fb_get_width(), sh = fb_get_height();
-	fb_clear_back(0xFF0C0C0Cu);
-	const char* line1 = "The desktop stopped unexpectedly.";
-	const char* line2 = "Starting it again...";
-	fb_draw_text(line1, (sw - fb_text_width(line1, FB_FONT_H2)) / 2, sh / 2 - 30,
-	             FB_FONT_H2, 0xFFFFFFFFu);
-	fb_draw_text(line2, (sw - fb_text_width(line2, FB_FONT_BODY)) / 2, sh / 2 + 10,
-	             FB_FONT_BODY, 0xFFB8C2D6u);
-	fb_flush();
-}
 
 extern "C" {
 	void ritos_init_framework() {
@@ -61,6 +49,7 @@ extern "C" {
 		rit::System::init_mouse();
 
 		syscall_init(rit::System::get_api_table());
+		window_server_start();
 
 		int restarts = 0;
 		uint32_t window_start = timer_milliseconds();
@@ -86,8 +75,7 @@ extern "C" {
 				             "It was restarted several times in a row and failed again.");
 			}
 			debug_log("launch_gui: shell ended, restarting\n");
-			show_restart_notice();
-			scheduler_sleep_ms(1500);
+			scheduler_sleep_ms(1000);
 			/* Clicks and keys meant for the old desktop must not reach
 			 * the new one */
 			keyboard_discard_pending();

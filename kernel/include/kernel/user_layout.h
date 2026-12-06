@@ -7,7 +7,8 @@
  *   0x00000000 - 0x3FFFFFFF  kernel: physical memory mapped 1:1. Visible to
  *                            programs read-only, never writable by them.
  *   0x40000000 - 0x7FFFFFFF  program images (.rbx load addresses)
- *   0x80000000 - 0xAFFFFFFF  process heap, grown on demand (brk)
+ *   0x80000000 - 0x9FFFFFFF  process heap, grown on demand (brk)
+ *   0xA0000000 - 0xAFFFFFFF  window surfaces, one 16 MiB slot per window
  *   0xBFE00000 - 0xBFEFFFFF  main thread stack (grows down from the top)
  *   0xBFF00000               per-process runtime page (system gate state)
  *   0xC0000000 and above     kernel-only device memory (framebuffer, ...)
@@ -20,7 +21,11 @@
 #define USER_IMAGE_END       0x80000000u
 
 #define USER_HEAP_BASE       0x80000000u
-#define USER_HEAP_END        0xB0000000u
+#define USER_HEAP_END        0xA0000000u
+
+#define USER_SURFACE_BASE    0xA0000000u
+#define USER_SURFACE_SLOT    0x01000000u            /* 16 MiB each */
+#define USER_SURFACE_SLOTS   16
 
 #define USER_STACK_SIZE      0x00100000u            /* 1 MiB */
 #define USER_STACK_TOP       0xBFF00000u

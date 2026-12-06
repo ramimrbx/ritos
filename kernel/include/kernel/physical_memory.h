@@ -33,6 +33,8 @@ void     pmm_init(uint32_t reserved_end);
 
 uint32_t pmm_alloc_frame(void);          /* physical address, 0 if none */
 void     pmm_free_frame(uint32_t frame);
+uint32_t pmm_alloc_contiguous(uint32_t count);   /* first frame, 0 if none */
+void     pmm_free_contiguous(uint32_t address, uint32_t count);
 
 uint32_t pmm_total_bytes(void);          /* usable RAM seen at boot     */
 uint32_t pmm_free_bytes(void);
