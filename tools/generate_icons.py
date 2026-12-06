@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Renders the app icons (assets/sources/icons/*.svg).
 
 Produces 64x64 ARGB blobs (assets/generated/icons/*.argb) that elf_to_rbx

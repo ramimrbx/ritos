@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <ritos/interface.hpp>
 #include <rit/virtual_filesystem.hpp>
 #include <rit/system.hpp>

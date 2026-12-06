@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Bakes the system fonts into alpha-coverage atlases for the kernel.
 
 UI text uses Inter (Inter Display for large sizes), code and terminals use

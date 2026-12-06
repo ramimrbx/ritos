@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <compositor/compositor.hpp>
 
 // Simple math functions to avoid depending on <cmath> when compiling freestanding

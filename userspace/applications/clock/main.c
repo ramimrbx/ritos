@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Clock - analog and digital clock, stopwatch and timer.
  */

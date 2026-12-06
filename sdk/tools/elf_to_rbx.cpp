@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 // Packages the linker's ELF output into RBX, RitOS's native executable
 // format (see sdk/include/rbx_format.h). The OS only ever loads .rbx files; ELF
 // exists solely as the intermediate the host toolchain happens to produce.

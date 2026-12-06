@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Bakes Bengali text support for the kernel text engine.
 
 Bengali needs shaping: vowel signs move around consonants, consonants join

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Sketch - draw with the mouse. Shows how a program draws its own
  * graphics: a canvas control, pointer events and the gfx_* functions.

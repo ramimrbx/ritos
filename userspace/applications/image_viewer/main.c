@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Image Viewer - shows BMP pictures (24 and 32-bit, uncompressed) and
  * RitOS raw images (.rimg: "RIMG", uint32 width, uint32 height, then

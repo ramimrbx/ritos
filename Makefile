@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # RitOS top-level build. Portable layers (kernel core, userspace/) are
 # compiled the same way for every port; everything CPU/board specific comes
 # from architecture/$(ARCH)/architecture.mk (toolchain, flags, boot code,

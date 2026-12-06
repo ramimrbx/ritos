@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef MODERN_GUI_COMPOSITOR_HPP
 #define MODERN_GUI_COMPOSITOR_HPP
 

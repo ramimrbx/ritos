@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <rit/virtual_filesystem.hpp>
 #include <rit/user_profile.h>
 #include <kernel/string.h> // for memcpy

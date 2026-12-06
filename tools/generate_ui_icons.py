@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Renders the UI toolkit's built-in icons (assets/sources/ui_icons/*.svg)
 to 20x20 ARGB tables for the kernel (assets/generated/ui_icons.h).
 

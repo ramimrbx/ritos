@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /* C++ support for SDK programs: new/delete use the program's heap */
 #include <ritos.h>
 

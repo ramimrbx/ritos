@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # RitOS SDK: builds one program into a .rbx file.
 #
 #   make -C sdk APP=examples/hello            -> examples/hello/build/hello.rbx

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Calendar - month view with a details pane for the chosen day.
  */

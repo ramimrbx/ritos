@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * The small C library of the RitOS SDK: memory and text helpers and
  * rt_format. Everything here runs inside the program and needs nothing

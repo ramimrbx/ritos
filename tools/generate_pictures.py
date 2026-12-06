@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Sample pictures for the user's Pictures folder.
 
 The wallpaper artwork (assets/sources/wallpapers) rendered at 640x360 and

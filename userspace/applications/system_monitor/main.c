@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * System Monitor - processor and memory use over time, and the running
  * programs (with End task).

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <ritos/window.hpp>
 #include <ritos/fluent.hpp>
 #include <rit/rbx_module.h>

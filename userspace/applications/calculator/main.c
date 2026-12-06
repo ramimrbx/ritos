@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Calculator - a standard calculator built on the RitOS UI toolkit.
  *

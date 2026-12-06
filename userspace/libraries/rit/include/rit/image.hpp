@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef RIT_IMAGE_HPP
 #define RIT_IMAGE_HPP
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <ritos/fluent.hpp>
 #include <rit/user_profile.h>
 #include <rit/system.hpp>

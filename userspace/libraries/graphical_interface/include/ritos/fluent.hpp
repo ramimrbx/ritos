@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef RITOS_FLUENT_HPP
 #define RITOS_FLUENT_HPP
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Generates the 8x16 CP437 bitmap font header for RitOS framebuffer rendering.
 
 Glyphs are sourced from a system VGA console font (PSF format) by Unicode

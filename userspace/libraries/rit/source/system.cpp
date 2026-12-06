@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <rit/system.hpp>
 #include <rit/virtual_filesystem.hpp>
 #include <rit/rbx_format.h>

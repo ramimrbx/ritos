@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef RITOS_WINDOW_HPP
 #define RITOS_WINDOW_HPP
 

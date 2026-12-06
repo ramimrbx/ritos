@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <ritos/context_menu.hpp>
 #include <ritos/fluent.hpp>
 #include <stddef.h>

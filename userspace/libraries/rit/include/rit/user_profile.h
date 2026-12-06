@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef RIT_USER_PROFILE_H
 #define RIT_USER_PROFILE_H
 

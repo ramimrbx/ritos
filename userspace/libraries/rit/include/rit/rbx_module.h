@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef RIT_RBX_MODULE_H
 #define RIT_RBX_MODULE_H
 

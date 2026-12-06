@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Packs the wallpapers for embedding into the kernel image.
 
 Every file in assets/sources/wallpapers/ (SVG vector art, or PNG/JPG) is

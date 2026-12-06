@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * RitOS SDK runtime: the small piece of system code that is linked into
  * every program.

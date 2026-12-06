@@ -416,3 +416,11 @@ Once the system boots, you will see a GRUB bootloader menu. Press **Enter** to b
 *   **Display**: Settings → Display changes the screen resolution and the scale (100–200%) while running.
 *   **Right-click**: on the desktop, a title bar, a taskbar button or a file in File Manager for a menu.
 *   **Start Menu**: Click `☼ Start` in the bottom-left corner of the taskbar to toggle the popup Start Menu. Click `Shut Down` inside the menu to exit.
+
+## License
+
+RitOS is free software under the **GNU General Public License, version 2 only**
+(`GPL-2.0-only`), the same license as the Linux kernel; see [LICENSE](LICENSE).
+Every source file carries an `SPDX-License-Identifier: GPL-2.0-only` line.
+As with Linux, programs that only use RitOS through the RitOS API and the SDK
+are not covered by the GPL; the fonts keep their own license (OFL).

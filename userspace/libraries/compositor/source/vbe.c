@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <compositor/vbe.h>
 
 static uint32_t* g_framebuffer = (uint32_t*)0;

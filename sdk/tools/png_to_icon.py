@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Turn a picture into a RitOS program icon (64x64 ARGB, as stored in .rbx).
 
     python3 png_to_icon.py icon.png icon.argb

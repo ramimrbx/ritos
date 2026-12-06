@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef RITOS_API_H
 #define RITOS_API_H
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef RITOS_DESKTOP_HPP
 #define RITOS_DESKTOP_HPP
 
