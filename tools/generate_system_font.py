@@ -34,6 +34,10 @@ FACES = [
 ]
 
 FIRST, LAST = 32, 126
+# Beyond ASCII: Latin-1 letters and the symbols the system UI uses
+EXTRA = sorted(set([c for c in range(0xA0, 0x100)] + [ord(c) for c in
+         "–—‘’“”•…←↑→↓−∞≈≠≤≥√π✓✕⌫⏎€₹™"]))
+CODES = list(range(FIRST, LAST + 1)) + EXTRA
 GAMMA = 1.25      # >1 thickens anti-aliased edges slightly
 
 
@@ -62,8 +66,12 @@ def main():
 
         glyphs = []   # (advance, bx, by, w, h, offset)
         blob = bytearray()
-        for code in range(FIRST, LAST + 1):
+        for code in CODES:
             ch = chr(code)
+            if face.get_char_index(code) == 0 and code > LAST:
+                # Not in this font: fall back to Inter's question mark slot
+                glyphs.append(glyphs[ord('?') - FIRST])
+                continue
             face.load_char(ch, load)
             g = face.glyph
             adv = (g.advance.x + 32) >> 6
@@ -97,15 +105,21 @@ def main():
         f.write("    uint32_t off;     /* offset into face bitmap    */\n")
         f.write("} ifont_glyph_t;\n\n")
         f.write("typedef struct {\n")
-        f.write("    const ifont_glyph_t* glyphs;  /* ASCII 32..126 */\n")
+        f.write("    const ifont_glyph_t* glyphs;  /* ASCII 32..126, then g_ifont_extra */\n")
         f.write("    const uint8_t*       bitmap;\n")
         f.write("    uint8_t size, ascent, descent, line_h;\n")
         f.write("} ifont_face_t;\n\n")
-        f.write(f"#define IFONT_FIRST {FIRST}\n#define IFONT_LAST {LAST}\n\n")
+        f.write(f"#define IFONT_FIRST {FIRST}\n#define IFONT_LAST {LAST}\n")
+        f.write(f"#define IFONT_GLYPHS {len(CODES)}\n")
+        f.write("/* Code points after ASCII, in glyph order (sorted search) */\n")
+        f.write(f"static const uint16_t g_ifont_extra[{len(EXTRA)}] = {{\n    ")
+        f.write(", ".join("0x%04X" % c for c in EXTRA))
+        f.write("\n};\n")
+        f.write(f"#define IFONT_EXTRA_COUNT {len(EXTRA)}\n\n")
 
         for i, (name, file, px, asc, desc, glyphs, blob) in enumerate(faces_out):
             f.write(f"/* face {i}: {file} {px}px, ascent {asc}, descent {desc} */\n")
-            f.write(f"static const ifont_glyph_t g_if{i}_glyphs[{LAST-FIRST+1}] = {{\n")
+            f.write(f"static const ifont_glyph_t g_if{i}_glyphs[{len(CODES)}] = {{\n")
             for g in glyphs:
                 f.write("    {%d,%d,%d,%d,%d,%du},\n" % g)
             f.write("};\n")

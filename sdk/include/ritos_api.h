@@ -98,6 +98,8 @@ typedef struct ritos_window_entry {
 #define UI_EVENT_POINTER_UP         37
 #define UI_EVENT_MENU               38  /* x: id of the chosen menu item    */
 #define UI_EVENT_DIALOG             39  /* x: button index, y: dialog id    */
+#define UI_EVENT_CONTEXT            40  /* right click: x control, y list row
+                                           (selected first) or -1          */
 
 typedef struct ritos_event {
 	uint32_t type;
@@ -428,6 +430,10 @@ struct RitOS_API {
 	void (*ui_canvas_end)(int window, int control);
 	int  (*ui_menu)(int window, const ritos_menu_item* items, int count, int x, int y);
 	int  (*ui_dialog)(int window, const char* title, const char* text, const char* buttons);
+	/* Start a program with an argument (usually a file for it to open);
+	 * always a new instance. The program reads it with program_argument. */
+	int  (*spawn_with)(const char* name_or_path, const char* argument);
+	int  (*program_argument)(char* out, int max);
 };
 
 /* System font faces (Inter and JetBrains Mono, baked at build time) */

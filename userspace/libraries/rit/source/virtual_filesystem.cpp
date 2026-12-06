@@ -68,14 +68,19 @@ void VFS::init() {
 		"executable format: RBX version 2\n"
 	);
 	create_file(RITOS_HOME_DOCUMENTS "readme.txt", 
-		"Welcome to RitOS C++ OS!\n\n"
-		"This is a custom freestanding\n"
-		"operating system running in\n"
-		"its own kernel, with a memory-\n"
-		"resident Virtual File System.\n"
-		"Use File Explorer to CRUD\n"
-		"files, and edit them in this\n"
-		"Text Editor."
+		"Welcome to RitOS\n"
+		"\n"
+		"RitOS runs on its own kernel. Every program lives in its own\n"
+		"protected memory and reaches the system only through the RitOS API.\n"
+		"\n"
+		"A few things to try:\n"
+		"  - Settings > Personalization: pick a new background\n"
+		"  - File Manager: open, create, rename and delete files\n"
+		"  - Terminal: type help\n"
+		"  - System Monitor: watch the processor and end programs\n"
+		"\n"
+		"Write your own apps with the RitOS SDK. Build them into an .rbx\n"
+		"file, put it in /apps and it shows up in the start menu.\n"
 	);
 	create_file(RITOS_HOME_DOCUMENTS "todo.txt", 
 		"- Check memory allocations\n"

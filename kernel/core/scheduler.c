@@ -19,6 +19,7 @@ typedef struct process {
 	int              alive;
 	int              threads;        /* threads not yet reaped */
 	char             program[64];    /* path of the .rbx it runs       */
+	char             argument[256];  /* what it was asked to open       */
 	int              paint_window;   /* drawing target (0 = none)      */
 	int              paint_control;  /* canvas control inside it        */
 	int              paint_origin_x, paint_origin_y;
@@ -191,7 +192,7 @@ int thread_create_kernel(const char* name, void (*entry)(void*), void* argument)
  * and copies it into the active address space. Returns the entry point. */
 extern uint32_t program_load_image(const char* path, int expected_type);
 
-int process_spawn(const char* path_argument, const void* api) {
+int process_spawn(const char* path_argument, const char* argument) {
 	/* The path may live in the calling program's memory, which is out of
 	 * reach once the new address space is active: keep a copy */
 	char path[64];
@@ -212,6 +213,9 @@ int process_spawn(const char* path_argument, const void* api) {
 		int i = 0;
 		while (path[i] && i < (int)sizeof(p->program) - 1) { p->program[i] = path[i]; i++; }
 		p->program[i] = '\0';
+		i = 0;
+		if (argument) while (argument[i] && i < (int)sizeof(p->argument) - 1) { p->argument[i] = argument[i]; i++; }
+		p->argument[i] = '\0';
 	}
 	p->heap_end = USER_HEAP_BASE;
 
@@ -241,7 +245,7 @@ int process_spawn(const char* path_argument, const void* api) {
 		user_sp -= 16;
 		uint32_t* frame = (uint32_t*)user_sp;
 		frame[0] = 0;
-		frame[1] = (uint32_t)api;
+		frame[1] = 0;
 		frame[2] = 0;
 		frame[3] = 0;
 	}
@@ -630,5 +634,15 @@ int process_info_list(ritos_process_info_k* out, int max) {
 		n++;
 	}
 	irq_restore(flag);
+	return n;
+}
+
+/* The argument a program was started with (a file to open) */
+int process_get_argument(char* out, int max) {
+	process_t* p = g_current ? g_current->process : 0;
+	if (!p || max <= 0) return 0;
+	int n = 0;
+	while (p->argument[n] && n < max - 1) { out[n] = p->argument[n]; n++; }
+	out[n] = '\0';
 	return n;
 }

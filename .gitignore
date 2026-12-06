@@ -17,3 +17,6 @@ iso_root/
 .claude
 .gemini
 .antigravitycli
+
+# SDK program builds
+sdk/examples/*/build/

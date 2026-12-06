@@ -31,7 +31,7 @@ static int sm_y() { return g_api->fb_get_height() - fluent::TASKBAR_H - 8 - sm_h
 /* Menu entries are the .stct shortcut files in the launcher folder: the label is the
  * shortcut filename (extension hidden), the icon comes embedded in the
  * target .rbx. */
-#define SM_MAX_ITEMS 12
+#define SM_MAX_ITEMS 18
 
 struct SmItem {
     char            label[24];
@@ -46,8 +46,8 @@ static int  g_search_len = 0;
 
 static void sm_load_items() {
     sm_count = 0;
-    const char* files[64];
-    int n = g_api->vfs_get_file_list(files, 64);
+    static const char* files[256];
+    int n = g_api->vfs_get_file_list(files, 256);
     for (int i = 0; i < n && sm_count < SM_MAX_ITEMS; i++) {
         const char* f = files[i];
         const char* pre = RITOS_HOME_LAUNCHER;
@@ -81,6 +81,35 @@ static void sm_load_items() {
                 h->icon_offset + h->icon_size <= (uint32_t)len)
                 it.icon = (const uint32_t*)(data + h->icon_offset);
         }
+        sm_count++;
+    }
+    /* Programs installed in /apps appear without a shortcut */
+    for (int i = 0; i < n && sm_count < SM_MAX_ITEMS; i++) {
+        const char* f = files[i];
+        const char* pre = "/apps/";
+        int p = 0; while (pre[p] && f[p] == pre[p]) p++;
+        if (pre[p]) continue;
+        int fl = 0; while (f[fl]) fl++;
+        if (fl - p < 5 || f[fl-4] != '.' || f[fl-3] != 'r' || f[fl-2] != 'b' || f[fl-1] != 'x') continue;
+        bool nested = false;
+        for (int k = p; k < fl; k++) if (f[k] == '/') nested = true;
+        if (nested) continue;
+        int len = 0;
+        const char* data = g_api->vfs_read_file(f, &len);
+        if (!data || len < (int)sizeof(rbx_header_t)) continue;
+        const rbx_header_t* h = (const rbx_header_t*)data;
+        if (h->magic[0] != 'R' || h->magic[1] != 'B' || h->magic[2] != 'X' || h->magic[3] != '2') continue;
+        SmItem& it = sm_items[sm_count];
+        int li = 0;
+        if (h->name[0]) while (h->name[li] && li < 19 && li < 23) { it.label[li] = h->name[li]; li++; }
+        else for (int k = p; k < fl - 4 && li < 23; k++) it.label[li++] = f[k];
+        it.label[li] = '\0';
+        if (it.label[0] >= 'a' && it.label[0] <= 'z') it.label[0] = (char)(it.label[0] - 32);
+        int ti = 0;
+        while (f[ti] && ti < 63) { it.target[ti] = f[ti]; ti++; }
+        it.target[ti] = '\0';
+        it.icon = (h->icon_size == RBX_ICON_BYTES && h->icon_offset + h->icon_size <= (uint32_t)len)
+                ? (const uint32_t*)(data + h->icon_offset) : nullptr;
         sm_count++;
     }
 }

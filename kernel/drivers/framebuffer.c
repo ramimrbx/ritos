@@ -651,9 +651,20 @@ static int put_bengali(const bfont_face_t* f, const bfont_entry_t* e, int pen, i
     return e->adv;
 }
 
+/* Glyph slot of a code point: ASCII directly, the rest by search */
+static int latin_index(uint32_t cp) {
+    if (cp >= IFONT_FIRST && cp <= IFONT_LAST) return (int)(cp - IFONT_FIRST);
+    int lo = 0, hi = IFONT_EXTRA_COUNT - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (g_ifont_extra[mid] == cp) return IFONT_LAST - IFONT_FIRST + 1 + mid;
+        if (g_ifont_extra[mid] < cp) lo = mid + 1; else hi = mid - 1;
+    }
+    return '?' - IFONT_FIRST;
+}
+
 static int put_latin(const ifont_face_t* f, uint32_t cp, int pen, int top, text_pen_t* t) {
-    if (cp < IFONT_FIRST || cp > IFONT_LAST) cp = '?';
-    const ifont_glyph_t* g = &f->glyphs[cp - IFONT_FIRST];
+    const ifont_glyph_t* g = &f->glyphs[latin_index(cp)];
     if (t->draw && g->w && g->h)
         blit_coverage(f->bitmap + g->off, pen + g->bx, top + g->by, g->w, g->h,
                       t->argb & 0x00FFFFFF, t->alpha);

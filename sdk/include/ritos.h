@@ -51,6 +51,11 @@ static inline void     rt_sleep_ms(uint32_t ms)   { ritos->sleep_ms(ms); }
  * Returns its process id, or -1. */
 static inline int      rt_launch(const char* name_or_path) { return ritos->spawn(name_or_path); }
 
+/* Start a program with an argument, e.g. rt_open_with("Text Editor", path) */
+static inline int      rt_open_with(const char* program, const char* argument) { return ritos->spawn_with(program, argument); }
+/* The argument this program was started with ("" if none) */
+static inline int      rt_argument(char* out, int max) { return ritos->program_argument(out, max); }
+
 static inline void rt_time(int* hour, int* minute, int* second) { ritos->get_time(hour, minute, second); }
 static inline void rt_date(int* year, int* month, int* day)     { ritos->get_date(year, month, day); }
 

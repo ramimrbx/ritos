@@ -152,6 +152,8 @@ void System::get_date(int& year, int& month, int& day) {
 		month = (month & 0x0F) + ((month / 16) * 10);
 		year = (year & 0x0F) + ((year / 16) * 10);
 	}
+	/* The clock chip keeps two digits; programs get the full year */
+	if (year < 100) year += 2000;
 }
 
 void System::enable_double_buffer(bool enable) {
@@ -483,6 +485,18 @@ static int api_spawn(const char* name_or_path) {
 
 static void api_exit_program(int code) { process_exit_current(code); }
 
+static int api_spawn_with(const char* name_or_path, const char* argument) {
+	const char* path = resolve_program(name_or_path);
+	if (!path || !rit::VFS::exists(path)) return -1;
+	char copy[256];
+	int i = 0;
+	if (argument) while (argument[i] && i < 255) { copy[i] = argument[i]; i++; }
+	copy[i] = '\0';
+	return process_spawn(path, copy);
+}
+
+static int api_program_argument(char* out, int max) { return process_get_argument(out, max); }
+
 /* ── Version 4: copied file access, processes, wallpapers ─────────────── */
 
 static bool starts_with(const char* s, const char* prefix) {
@@ -686,6 +700,8 @@ static const RitOS_API g_api_table = {
 	.ui_canvas_end = ui_canvas_end,
 	.ui_menu = ui_menu,
 	.ui_dialog = ui_dialog,
+	.spawn_with = api_spawn_with,
+	.program_argument = api_program_argument,
 };
 
 namespace rit {

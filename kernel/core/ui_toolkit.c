@@ -224,7 +224,7 @@ static int focusable(const control_t* c) {
 }
 
 static int interactive(const control_t* c) {
-	return focusable(c) || (c->type == UI_CANVAS && c->visible);
+	return focusable(c) || (c->visible && (c->type == UI_CANVAS || c->type == UI_IMAGE));
 }
 
 /* ── Text buffers ─────────────────────────────────────────────────────── */
@@ -494,7 +494,7 @@ static void paint_button(const uiwin_t* u, const control_t* c) {
 		fill = press ? C_SUBTLE_PRS : hover ? C_SUBTLE_HOV : 0;
 		stroke = 0;
 	} else {
-		fill = press ? C_CONTROL_PRS : hover ? C_CONTROL_HOV : C_CONTROL;
+		fill = press ? C_CONTROL_PRS : hover ? C_CONTROL_HOV : (c->color ? c->color : C_CONTROL);
 		if (press) text = C_TEXT2;
 	}
 	if (!c->enabled) { fill = (c->style & UI_STYLE_SUBTLE) ? 0 : 0xFFF5F5F5u; text = C_TEXT3; }
@@ -534,7 +534,8 @@ static int caret_visible(const uiwin_t* u, const control_t* c) {
 }
 
 static void paint_textbox(uiwin_t* u, control_t* c) {
-	field_box(u, c, 0);
+	int dark = (c->style & UI_STYLE_DARK) != 0;
+	field_box(u, c, dark);
 	int font = (c->style & 0xF) ? font_for(c->style) : RITOS_FONT_BODY;
 	int th = fb_font_height(font);
 	int tx = c->x + 11, ty = c->y + (c->h - th) / 2;
@@ -542,7 +543,7 @@ static void paint_textbox(uiwin_t* u, control_t* c) {
 	if (c->len == 0) {
 		if (c->hint) {
 			clip_to(tx, c->y, inner, c->h);
-			text_at(c->hint, tx, ty, font, C_TEXT2);
+			text_at(c->hint, tx, ty, font, dark ? 0xFF7D838Cu : C_TEXT2);
 			fb_clear_clip();
 		}
 	} else {
@@ -551,14 +552,14 @@ static void paint_textbox(uiwin_t* u, control_t* c) {
 		if (cx - c->scroll > inner) c->scroll = cx - inner;
 		if (cx - c->scroll < 0) c->scroll = cx;
 		clip_to(tx, c->y, inner, c->h);
-		text_at(c->text, tx - c->scroll, ty, font, c->enabled ? C_TEXT : C_TEXT3);
+		text_at(c->text, tx - c->scroll, ty, font, dark ? C_DARK_TEXT : c->enabled ? C_TEXT : C_TEXT3);
 		fb_clear_clip();
 	}
 	if (caret_visible(u, c)) {
 		int cx = c->len ? slice_width(c->text, 0, c->caret, font) - c->scroll : 0;
-		fb_fill_rect(tx + cx, ty + 1 + g_oy, 1, th - 2, C_TEXT);
+		fb_fill_rect(tx + cx, ty + 1 + g_oy, dark ? 2 : 1, th - 2, dark ? C_DARK_TEXT : C_TEXT);
 	}
-	focus_ring(u, c, 4);
+	if (!dark) focus_ring(u, c, 4);
 }
 
 static int textarea_line_h(const control_t* c) {
@@ -691,7 +692,15 @@ static void paint_toggle(const uiwin_t* u, const control_t* c) {
 		rstroke(c->x - 3, sy - 3, 46, 26, 13, 0xE4000000u);
 }
 
-static void paint_image(const control_t* c) {
+static void paint_image(const uiwin_t* u, const control_t* c) {
+	/* A chosen picture (value 1) gets an accent ring, a hovered one a
+	 * soft ring: images double as picker tiles */
+	if (c->value) {
+		rrect(c->x - 4, c->y - 4, c->w + 8, c->h + 8, 8, C_ACCENT);
+		rrect(c->x - 2, c->y - 2, c->w + 4, c->h + 4, 6, C_WINDOW);
+	} else if (u->hover == c->id && (c->style & UI_STYLE_SUBTLE)) {
+		rstroke(c->x - 3, c->y - 3, c->w + 6, c->h + 6, 7, 0x40000000u);
+	}
 	if (!c->pixels || c->pw <= 0 || c->ph <= 0) return;
 	int dw, dh;
 	int cover = (c->style & UI_STYLE_COVER) != 0;
@@ -715,7 +724,7 @@ static void paint_control(uiwin_t* u, control_t* c) {
 	case UI_LIST:     paint_list(u, c); break;
 	case UI_PROGRESS: paint_progress(c); break;
 	case UI_TOGGLE:   paint_toggle(u, c); break;
-	case UI_IMAGE:    paint_image(c); break;
+	case UI_IMAGE:    paint_image(u, c); break;
 	case UI_CARD:
 		rrect(c->x, c->y, c->w, c->h, RADIUS, c->color ? c->color : C_CARD);
 		rstroke(c->x, c->y, c->w, c->h, RADIUS, C_CARD_STROKE);
@@ -1586,8 +1595,19 @@ void ui_pointer(int window, int x, int y, uint8_t buttons, uint8_t pressed,
 		}
 		if (focusable(c) && u->focus != c->id) { u->focus = c->id; dirty(u); }
 		if (!(pressed & 1)) {
-			if (c->type == UI_CANVAS)
+			if (c->type == UI_CANVAS) {
 				ws_push(u->window, UI_EVENT_POINTER_DOWN, x - c->x, cy - c->y, buttons, (uint32_t)c->id);
+			} else if (pressed & 2) {
+				/* Right click: lists select the row under the pointer first */
+				int row = -1;
+				if (c->type == UI_LIST) {
+					row = c->scroll + (cy - c->y - 4) / list_row_h(c);
+					if (row < 0 || row >= c->count) row = -1;
+					else if (row != c->value) { c->value = row; notify(u, UI_EVENT_CHANGE, c); }
+				}
+				ws_push(u->window, UI_EVENT_CONTEXT, c->id, row, buttons, 0);
+				dirty(u);
+			}
 			return;
 		}
 		u->pressed = c->id;
@@ -1652,7 +1672,7 @@ void ui_pointer(int window, int x, int y, uint8_t buttons, uint8_t pressed,
 			int inside = x >= c->x && x < c->x + c->w && cy >= c->y && cy < c->y + c->h;
 			if (c->type == UI_CANVAS) {
 				ws_push(u->window, UI_EVENT_POINTER_UP, x - c->x, cy - c->y, buttons, (uint32_t)c->id);
-			} else if (inside && c->type == UI_BUTTON) {
+			} else if (inside && (c->type == UI_BUTTON || c->type == UI_IMAGE)) {
 				click_control(u, c);
 			} else if (inside && c->type == UI_TOGGLE) {
 				c->value = !c->value;

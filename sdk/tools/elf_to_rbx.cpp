@@ -1,5 +1,5 @@
 // Packages the linker's ELF output into RBX, RitOS's native executable
-// format (see rit/rbx_format.h). The OS only ever loads .rbx files; ELF
+// format (see sdk/include/rbx_format.h). The OS only ever loads .rbx files; ELF
 // exists solely as the intermediate the host toolchain happens to produce.
 #include <iostream>
 #include <fstream>
@@ -9,7 +9,7 @@
 #include <cstring>
 #include <cstdint>
 
-#include <rit/rbx_format.h>
+#include <rbx_format.h>
 
 struct Elf32_Header {
     uint8_t  e_ident[16];
@@ -42,16 +42,18 @@ struct Elf32_Phdr {
 int main(int argc, char* argv[]) {
     uint16_t rbx_type = RBX_TYPE_MODULE;
     std::string icon_file;
+    std::string display_name;
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--type=program")      rbx_type = RBX_TYPE_PROGRAM;
         else if (a == "--type=module")  rbx_type = RBX_TYPE_MODULE;
         else if (a.rfind("--icon=", 0) == 0) icon_file = a.substr(7);
+        else if (a.rfind("--name=", 0) == 0) display_name = a.substr(7);
         else args.push_back(a);
     }
     if (args.size() != 2) {
-        std::cerr << "Usage: " << argv[0] << " [--type=module|program] [--icon=icon.argb] <input.elf> <output.rbx>" << std::endl;
+        std::cerr << "Usage: " << argv[0] << " [--type=module|program] [--icon=icon.argb] [--name=Name] <input.elf> <output.rbx>" << std::endl;
         return 1;
     }
 
@@ -66,7 +68,7 @@ int main(int argc, char* argv[]) {
                          std::istreambuf_iterator<char>());
         if (icon_data.size() != RBX_ICON_BYTES) {
             std::cerr << "Error: icon must be exactly " << RBX_ICON_BYTES
-                      << " bytes (32x32 ARGB), got " << icon_data.size() << std::endl;
+                      << " bytes (64x64 ARGB), got " << icon_data.size() << std::endl;
             return 1;
         }
     }
@@ -187,6 +189,7 @@ int main(int argc, char* argv[]) {
         rbx_hdr.icon_offset = sizeof(rbx_hdr) + code_size;
         rbx_hdr.icon_size   = (uint32_t)icon_data.size();
     }
+    if (!display_name.empty()) name = display_name;
     std::strncpy(rbx_hdr.name, name.c_str(), sizeof(rbx_hdr.name) - 1);
 
     std::ofstream out(output_file, std::ios::binary);

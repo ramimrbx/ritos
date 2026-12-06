@@ -36,6 +36,7 @@ LDFLAGS = -m $(TARGET_LDEMU) -T $(LINKER_SCRIPT) -nostdlib -no-pie
 LDFLAGS_APP = -m $(TARGET_LDEMU) -nostdlib
 
 CXXFLAGS += -DRITOS_USER_NAME=\"$(USER_NAME)\"
+CFLAGS   += -DRITOS_USER_NAME=\"$(USER_NAME)\"
 
 ifeq ($(NOGUI),1)
 CXXFLAGS += -DNOGUI=1
@@ -48,15 +49,6 @@ desktop_ADDR        = 0x40000040
 taskbar_ADDR        = 0x40100040
 start_menu_ADDR     = 0x40200040
 status_bars_ADDR    = 0x40300040
-calculator_ADDR     = 0x40400040
-text_editor_ADDR    = 0x40500040
-file_manager_ADDR   = 0x40600040
-calendar_ADDR       = 0x40700040
-settings_ADDR       = 0x40800040
-clock_ADDR          = 0x40900040
-system_monitor_ADDR = 0x40A00040
-terminal_ADDR       = 0x40B00040
-image_viewer_ADDR   = 0x40C00040
 console_shell_ADDR  = 0x40000040
 
 # App Targets (shell components live in userspace/shell/, ordinary
@@ -93,6 +85,25 @@ EMBED_FILES = $(foreach app,$(APPS),$(call app_vfs_dir,$(app))/$(app).rbx=$(BUIL
               $(foreach s,$(DESKTOP_SHORTCUTS),/users/$(USER_NAME)/desktop/$(call stct_name,$(s)).stct=$(STCT_DIR)/desktop/$(call stct_name,$(s)).stct) \
               $(foreach s,$(LAUNCHER_SHORTCUTS),/users/$(USER_NAME)/launcher/$(call stct_name,$(s)).stct=$(STCT_DIR)/launcher/$(call stct_name,$(s)).stct)
 
+# Example programs built with the SDK, installed in /apps (programs there
+# show up in the start menu)
+SDK_EXAMPLES = hello
+SDK_EXAMPLE_RBX = $(foreach e,$(SDK_EXAMPLES),sdk/examples/$(e)/build/$(e).rbx)
+EMBED_FILES += $(foreach e,$(SDK_EXAMPLES),/apps/$(e).rbx=sdk/examples/$(e)/build/$(e).rbx)
+
+sdk/examples/%.rbx: FORCE
+	$(MAKE) -C sdk APP=examples/$(firstword $(subst /, ,$*))
+
+FORCE:
+
+# Sample pictures for the Pictures folder (from the wallpaper artwork)
+PICTURES = Bloom Dusk Aurora
+PICTURE_FILES = $(foreach p,$(PICTURES),$(GEN)/pictures/$(p).bmp)
+EMBED_FILES += $(foreach p,$(PICTURES),/users/$(USER_NAME)/pictures/$(p).bmp=$(GEN)/pictures/$(p).bmp)
+
+$(PICTURE_FILES) &: tools/generate_pictures.py $(wildcard assets/sources/wallpapers/*)
+	python3 tools/generate_pictures.py
+
 # Kernel files: portable core + the port's drivers
 C_SOURCES = $(wildcard kernel/core/*.c kernel/drivers/*.c kernel/library/*.c) \
             $(ARCH_C_SOURCES)
@@ -112,16 +123,14 @@ OBJ = $(ARCH_OBJS) \
 # builds the system call table, the program's heap and a small C library.
 SDK_LIBC    = $(BUILD)/sdk/runtime/libc.o
 SDK_START   = $(BUILD)/sdk/runtime/crt0.o $(BUILD)/sdk/runtime/runtime.o
+# Compiler helpers (64-bit division and the like)
+LIBGCC      = $(shell $(CC) -m32 -print-libgcc-file-name)
 # Programs are entered through the runtime
 PROGRAM_LD  = $(LD) $(LDFLAGS_APP) -e ritos_entry
 
 # Objects shared by the apps
 APP_SHIM   = $(BUILD)/userspace/runtime/application_shim.o $(SDK_LIBC)
-# Turns an app module into a standalone program with its own window
-APP_HOST   = $(BUILD)/userspace/runtime/application_host.o \
-             $(BUILD)/userspace/libraries/graphical_interface/source/context_menu.o
 GUI_WINDOW = $(BUILD)/userspace/libraries/graphical_interface/source/window.o
-GUI_APPS   = $(BUILD)/userspace/libraries/graphical_interface/source/application_windows.o $(GUI_WINDOW)
 
 all: assets/generated/font_8x16.h assets/generated/icons_32.h assets/generated/system_font.h assets/generated/bengali_font.h assets/generated/ui_icons.h $(BIN) $(IMAGE)
 
@@ -169,9 +178,9 @@ $(TOOLS)/embed_filesystem: tools/embed_filesystem.cpp
 	@mkdir -p $(@D)
 	g++ -O2 $< -o $@
 
-$(TOOLS)/elf_to_rbx: tools/elf_to_rbx.cpp userspace/libraries/rit/include/rit/rbx_format.h
+$(TOOLS)/elf_to_rbx: sdk/tools/elf_to_rbx.cpp sdk/include/rbx_format.h
 	@mkdir -p $(@D)
-	g++ -O2 -Iuserspace/libraries/rit/include $< -o $@
+	g++ -O2 -Isdk/include $< -o $@
 
 # ── Shortcut files ─────────────────────────────────────────────────────────
 $(STCT_DIR)/.stamp: Makefile
@@ -181,7 +190,7 @@ $(STCT_DIR)/.stamp: Makefile
 	@touch $@
 
 # ── VFS embedding (generated source lives under build/generated) ──────────
-$(GEN)/embedded_apps.cpp: $(APPS_RBX) $(STCT_DIR)/.stamp $(TOOLS)/embed_filesystem
+$(GEN)/embedded_apps.cpp: $(APPS_RBX) $(SDK_EXAMPLE_RBX) $(PICTURE_FILES) $(STCT_DIR)/.stamp $(TOOLS)/embed_filesystem
 	@mkdir -p $(@D)
 	$(TOOLS)/embed_filesystem $@ $(EMBED_FILES)
 
@@ -202,7 +211,7 @@ $(GEN)/wallpaper.o: $(GEN)/wallpaper.s
 # (see RBX_TYPE_* in rit/rbx_format.h).
 $(BUILD)/userspace/shell/desktop/desktop.rbx:                   RBX_TYPE = program
 $(BUILD)/userspace/applications/console_shell/console_shell.rbx: RBX_TYPE = program
-# Every app is a standalone program (see userspace/runtime/application_host.cpp)
+# Every app is a standalone program
 $(foreach app,calculator text_editor file_manager calendar settings clock system_monitor terminal image_viewer,$(eval $(BUILD)/userspace/applications/$(app)/$(app).rbx: RBX_TYPE = program))
 
 # Apps with an icon get it embedded in their .rbx (32x32 ARGB)
@@ -220,7 +229,7 @@ $(BUILD)/%.rbx: $(BUILD)/%.elf $(TOOLS)/elf_to_rbx
 	$(TOOLS)/elf_to_rbx --type=$(or $(RBX_TYPE),module) $(if $(RBX_ICON),--icon=$(RBX_ICON)) $< $@
 
 # Every standalone program also gets the runtime's start-up code
-PROGRAMS = desktop console_shell calculator text_editor file_manager calendar settings clock system_monitor terminal image_viewer
+PROGRAMS = desktop console_shell
 $(foreach p,$(PROGRAMS),$(eval $(BUILD)/$(call app_dir,$(p))/$(p).elf: $(SDK_START)))
 
 # ── ELF link rules for shell components (userspace/shell/) ────────────────
@@ -241,41 +250,15 @@ $(BUILD)/userspace/applications/console_shell/console_shell.elf: $(BUILD)/usersp
 	@mkdir -p $(@D)
 	$(PROGRAM_LD) -Ttext $(console_shell_ADDR) -o $@ $^
 
-$(BUILD)/userspace/applications/calculator/calculator.elf: $(BUILD)/userspace/applications/calculator/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
-	@mkdir -p $(@D)
-	$(PROGRAM_LD) -Ttext $(calculator_ADDR) -o $@ $^
-
-$(BUILD)/userspace/applications/text_editor/text_editor.elf: $(BUILD)/userspace/applications/text_editor/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
-	@mkdir -p $(@D)
-	$(PROGRAM_LD) -Ttext $(text_editor_ADDR) -o $@ $^
-
-$(BUILD)/userspace/applications/file_manager/file_manager.elf: $(BUILD)/userspace/applications/file_manager/main.o $(APP_HOST) $(GUI_WINDOW) $(APP_SHIM)
-	@mkdir -p $(@D)
-	$(PROGRAM_LD) -Ttext $(file_manager_ADDR) -o $@ $^
-
-$(BUILD)/userspace/applications/calendar/calendar.elf: $(BUILD)/userspace/applications/calendar/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
-	@mkdir -p $(@D)
-	$(PROGRAM_LD) -Ttext $(calendar_ADDR) -o $@ $^
-
-$(BUILD)/userspace/applications/settings/settings.elf: $(BUILD)/userspace/applications/settings/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
-	@mkdir -p $(@D)
-	$(PROGRAM_LD) -Ttext $(settings_ADDR) -o $@ $^
-
-$(BUILD)/userspace/applications/clock/clock.elf: $(BUILD)/userspace/applications/clock/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
-	@mkdir -p $(@D)
-	$(PROGRAM_LD) -Ttext $(clock_ADDR) -o $@ $^
-
-$(BUILD)/userspace/applications/system_monitor/system_monitor.elf: $(BUILD)/userspace/applications/system_monitor/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
-	@mkdir -p $(@D)
-	$(PROGRAM_LD) -Ttext $(system_monitor_ADDR) -o $@ $^
-
-$(BUILD)/userspace/applications/terminal/terminal.elf: $(BUILD)/userspace/applications/terminal/main.o $(APP_HOST) $(GUI_WINDOW) $(APP_SHIM)
-	@mkdir -p $(@D)
-	$(PROGRAM_LD) -Ttext $(terminal_ADDR) -o $@ $^
-
-$(BUILD)/userspace/applications/image_viewer/image_viewer.elf: $(BUILD)/userspace/applications/image_viewer/main.o $(APP_HOST) $(GUI_WINDOW) $(APP_SHIM)
-	@mkdir -p $(@D)
-	$(PROGRAM_LD) -Ttext $(image_viewer_ADDR) -o $@ $^
+# System applications are ordinary SDK programs: C sources in their folder,
+# linked with the SDK runtime only (see sdk/README.md)
+SYSTEM_APPS = calculator text_editor file_manager calendar settings clock system_monitor terminal image_viewer
+define SYSTEM_APP_template
+$(BUILD)/userspace/applications/$(1)/$(1).elf: $(patsubst %.c,$(BUILD)/%.o,$(wildcard userspace/applications/$(1)/*.c)) $(SDK_START) $(SDK_LIBC)
+	@mkdir -p $$(@D)
+	$(PROGRAM_LD) -Ttext 0x40000040 -o $$@ $$^ $(LIBGCC)
+endef
+$(foreach app,$(SYSTEM_APPS),$(eval $(call SYSTEM_APP_template,$(app))))
 
 clean:
 	rm -rf $(BUILD)
@@ -297,4 +280,4 @@ no-gui:
 # Auto-generated header dependency files (from -MMD)
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
 
-.PHONY: all clean clean-assets run gui no-gui
+.PHONY: all clean clean-assets run gui no-gui FORCE

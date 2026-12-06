@@ -108,7 +108,7 @@ static uint32_t g_menu_dismissed_at = 0;   /* ms; see set_menu() */
 static int g_mouse_x = -1, g_mouse_y = -1; /* screen coordinates */
 static int g_hover_icon = -1;
 static int g_last_minute = -1;
-static char g_last_appearance = 0;
+static int g_last_appearance = -2;
 
 /* Right-click menus */
 static ritos::ContextMenu g_context;
@@ -166,10 +166,21 @@ static void clear_window(int id) {
 
 /* ── Painting ─────────────────────────────────────────────────────────── */
 
-static char appearance() {
+/* The appearance file holds "wallpaper=N" (written by Settings) */
+static int appearance() {
     int clen = 0;
     const char* cfg = g_api->vfs_read_file(RITOS_APPEARANCE_FILE, &clen);
-    return (cfg && clen > 0) ? cfg[0] : 'W';
+    if (!cfg || clen <= 0) return 0;
+    const char* key = "wallpaper=";
+    for (int i = 0; i + 10 <= clen; i++) {
+        int k = 0;
+        while (key[k] && cfg[i + k] == key[k]) k++;
+        if (key[k]) continue;
+        int v = 0, j = i + k;
+        while (j < clen && cfg[j] >= '0' && cfg[j] <= '9') v = v * 10 + (cfg[j++] - '0');
+        return v;
+    }
+    return cfg[0] == 'S' ? -1 : 0;           /* older files: S = solid colour */
 }
 
 /* Desktop shortcut: 48px icon centred in its slot, label below */
@@ -205,7 +216,9 @@ static void draw_icon_slot(int idx) {
 static void draw_background() {
     g_api->window_begin_paint(g_background, 0, 0);
     g_last_appearance = appearance();
-    bool want_wallpaper = g_last_appearance != 'S';
+    bool want_wallpaper = g_last_appearance >= 0;
+    if (want_wallpaper && g_api->wallpaper_get() != g_last_appearance)
+        g_api->wallpaper_set(g_last_appearance);
     if (!(want_wallpaper && g_api->fb_draw_wallpaper()))
         g_api->fb_fill_rect(0, 0, g_sw, g_sh, C_DESK_SOLID);
     for (int i = 0; i < g_shortcut_count; i++) draw_icon_slot(i);
@@ -519,6 +532,9 @@ static int icon_at(int x, int y) {
 
 static void background_event(const ritos_event& ev) {
     switch (ev.type) {
+    case RITOS_EVENT_SETTINGS_CHANGED:
+        draw_background();
+        break;
     case RITOS_EVENT_MOUSE_MOVE:
     case RITOS_EVENT_MOUSE_LEAVE: {
         bool inside = ev.type == RITOS_EVENT_MOUSE_MOVE;

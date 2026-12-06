@@ -129,6 +129,12 @@ static uint32_t checked_ui_get_text(uint32_t window, uint32_t control, uint32_t 
 	return (uint32_t)g_kernel_api->ui_get_text((int)window, (int)control, (char*)out, (int)max);
 }
 
+static uint32_t checked_program_argument(uint32_t out, uint32_t max) {
+	if ((int)max <= 0) return 0;
+	NEED_WRITABLE(out, max);
+	return (uint32_t)g_kernel_api->program_argument((char*)out, (int)max);
+}
+
 static uint32_t checked_ui_set_image(uint32_t window, uint32_t control, uint32_t argb,
                                      uint32_t w, uint32_t h) {
 	if (argb) {
@@ -257,6 +263,7 @@ static void setup_pointer_args(void) {
 	pointer_arg(API_SLOT(ui_list_add), 2); pointer_arg(API_SLOT(ui_list_add), 3);
 	pointer_arg(API_SLOT(ui_dialog), 1); pointer_arg(API_SLOT(ui_dialog), 2);
 	pointer_arg(API_SLOT(ui_dialog), 3);
+	pointer_arg(API_SLOT(spawn_with), 0); pointer_arg(API_SLOT(spawn_with), 1);
 }
 
 void syscall_init(const void* kernel_api) {
@@ -284,6 +291,7 @@ void syscall_init(const void* kernel_api) {
 	g_dispatch[API_SLOT(wallpaper_thumbnail)] = (void*)checked_wallpaper_thumbnail;
 	g_dispatch[API_SLOT(sysinfo)]             = (void*)checked_sysinfo;
 	g_dispatch[API_SLOT(ui_get_text)]         = (void*)checked_ui_get_text;
+	g_dispatch[API_SLOT(program_argument)]    = (void*)checked_program_argument;
 	/* ... read structures or pixel blocks of a known size ... */
 	g_dispatch[API_SLOT(ui_set_image)]        = (void*)checked_ui_set_image;
 	g_dispatch[API_SLOT(ui_menu)]             = (void*)checked_ui_menu;

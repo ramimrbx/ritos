@@ -42,8 +42,9 @@ void scheduler_init(void);
 int  thread_create_kernel(const char* name, void (*entry)(void*), void* argument);
 
 /* Load a program (.rbx of type program) into a new process and start it.
- * api is passed to the program's entry point. Returns the pid or -1. */
-int  process_spawn(const char* path, const void* api);
+ * argument (kernel memory, may be null) is what the program can read with
+ * program_argument. Returns the pid or -1. */
+int  process_spawn(const char* path, const char* argument);
 
 int  process_is_alive(int pid);
 int  process_count(void);
@@ -88,6 +89,9 @@ void process_set_paint_target(int window, int origin_x, int origin_y);
 int  process_get_paint_target(int* origin_x, int* origin_y);
 void process_set_paint_control(int control);
 int  process_get_paint_control(void);
+
+/* Argument a program was started with */
+int  process_get_argument(char* out, int max);
 
 /* End a program; 1 if it was running */
 int  process_terminate(int pid);
