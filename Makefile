@@ -266,6 +266,24 @@ $(BUILD)/userspace/applications/$(1)/$(1).elf: $(patsubst %.c,$(BUILD)/%.o,$(wil
 endef
 $(foreach app,$(SYSTEM_APPS),$(eval $(call SYSTEM_APP_template,$(app))))
 
+# BearSSL (third_party/bearssl, MIT license): TLS for the Browser's https
+BEARSSL_SRC  = $(shell find third_party/bearssl/src -name '*.c')
+BEARSSL_OBJ  = $(patsubst %.c,$(BUILD)/%.o,$(BEARSSL_SRC))
+BEARSSL_LIB  = $(BUILD)/third_party/libbearssl.a
+BEARSSL_CFLAGS = $(TARGET_CFLAGS) -ffreestanding -O2 -fno-pie -fno-pic -fno-stack-protector -nostdlib \
+                 -Ithird_party/shim -Ithird_party/bearssl/inc -Ithird_party/bearssl/src \
+                 -DBR_USE_URANDOM=0 -DBR_USE_GETENTROPY=0 -DBR_USE_UNIX_TIME=0 \
+                 -DBR_USE_WIN32_TIME=0 -DBR_USE_WIN32_RAND=0 -w
+$(BUILD)/third_party/bearssl/%.o: third_party/bearssl/%.c
+	@mkdir -p $(@D)
+	$(CC) $(BEARSSL_CFLAGS) -c $< -o $@
+$(BEARSSL_LIB): $(BEARSSL_OBJ)
+	@mkdir -p $(@D)
+	rm -f $@
+	$(AR) rcs $@ $^
+$(BUILD)/userspace/applications/browser/browser.elf: $(BEARSSL_LIB)
+$(BUILD)/userspace/applications/browser/%.o: CFLAGS += -Ithird_party/bearssl/inc -Ithird_party/shim -Ithird_party/stb
+
 clean:
 	rm -rf $(BUILD)
 

@@ -11,7 +11,9 @@ of the system and are not derived works of RitOS. Changes to RitOS itself
 (kernel, drivers, system programs, SDK) are covered by the GPL.
 
 Fonts in assets/sources/fonts keep their own license (SIL Open Font License),
-as noted in README.md.
+as noted in README.md. Third-party code in third_party/ keeps its own license:
+BearSSL (third_party/bearssl, MIT, see its LICENSE.txt) and stb_image
+(third_party/stb, public domain or MIT, see the end of stb_image.h).
 
 -------------------------------------------------------------------------------
 

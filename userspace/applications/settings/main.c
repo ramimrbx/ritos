@@ -287,8 +287,8 @@ static void build_network(void) {
 	card(p, PAGE_X, 352, W - PAGE_X - 20, 96);
 	label(p, PAGE_X + 20, 366, 200, 24, "Wi-Fi", UI_TEXT_SUBTITLE);
 	label(p, PAGE_X + 20, 396, W - PAGE_X - 60, 44,
-	      "No Wi-Fi adapter RitOS can drive yet. Wired Ethernet (Intel PRO/1000) and the "
-	      "network of virtual machines work.", UI_TEXT_SECONDARY | UI_TEXT_CAPTION | UI_TEXT_WRAP);
+	      "No Wi-Fi adapter RitOS can drive yet. Wired Ethernet works (Intel PRO/1000, "
+	      "AMD PCnet, Realtek RTL8139), which is also what virtual machines use.", UI_TEXT_SECONDARY | UI_TEXT_CAPTION | UI_TEXT_WRAP);
 }
 
 /* ── Devices ──────────────────────────────────────────────────────────── */

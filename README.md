@@ -373,22 +373,31 @@ qemu-system-i386 -cdrom build/ritos-v0.8.0.iso -boot d \
 
 ## 🌐 Networking
 
-The kernel drives the **Intel PRO/1000 (e1000)** Ethernet card — the card
-QEMU and VirtualBox show by default, also found on many real boards — and
-runs its own network stack (`kernel/net/`): Ethernet, ARP, IPv4, ICMP, UDP,
-DHCP, DNS and TCP. The address comes from DHCP at start-up. Programs open
-TCP connections through the RitOS API (`rt_resolve`, `rt_connect`,
-`rt_send`, `rt_receive`, `rt_close`).
+The kernel drives three Ethernet cards: **Intel PRO/1000 (e1000)** (QEMU's
+default, VirtualBox's for most machine types, many real boards), **AMD
+PCnet-FAST III** (VirtualBox's default for machine type *Other*) and
+**Realtek RTL8139** (QEMU `rtl8139`, older PCs). It runs its own network
+stack (`kernel/net/`): Ethernet, ARP, IPv4, ICMP, UDP, DHCP, DNS and TCP.
+The address comes from DHCP at start-up. Programs open TCP connections
+through the RitOS API (`rt_resolve`, `rt_connect`, `rt_send`, `rt_receive`,
+`rt_close`).
 
 *   **Browser** (`/system/executables/browser.rbx`) is the default web
     browser: desktop icon, start menu, and the program File Manager and the
-    Terminal open `.html` files and `browse <address>` with. It reads HTTP
-    pages and local files and shows headings, paragraphs, lists, links,
-    quotes, code and tables in the system's light or dark theme. Secure
-    `https://` sites need TLS, which RitOS does not have yet; for those, and
-    for searches typed in the address bar, it uses
-    [FrogFind](http://frogfind.com), which serves any site as simple HTML
-    over plain HTTP.
+    Terminal open `.html` files and `browse <address>` with. It loads pages
+    over **HTTP and HTTPS** — TLS 1.2 through [BearSSL](third_party/bearssl),
+    with the certificate chain checked against the trusted root
+    certificates in `userspace/applications/browser/trust_anchors.c`
+    (made from Mozilla's list by `tools/generate_trust_anchors.py`) — and
+    from local files. It lays out HTML with the page's **style sheets**
+    (`<style>`, linked sheets and `style=` attributes: colours, sizes,
+    weight, alignment, hidden parts, rows of links), shows **pictures**
+    (PNG, JPEG, GIF, BMP through [stb_image](third_party/stb)), and fills in
+    and sends **forms** (text, check boxes, choices, buttons; GET and
+    POST), with cookies for the session. Search goes to DuckDuckGo.
+    Not there yet: **JavaScript**, so pages that are built entirely by
+    scripts stay empty; CSS boxes (margins, backgrounds, grid columns);
+    WebP/SVG pictures; TLS 1.3-only sites.
 *   **Settings → Network** shows the card, the link and the address.
 *   Terminal: `net`, `ping <host>`, `browse <address>`.
 *   Wi-Fi is not supported yet (it needs per-chip drivers, firmware and
@@ -439,8 +448,9 @@ default for that type), but give it 256 MB to keep many apps open. Then in
     the screen size itself through the controller, so it is not limited to
     the few modes VirtualBox's BIOS offers, and **Settings → Display** lists
     every size the video memory holds.
-*   **Network**: the default **NAT** with **Intel PRO/1000 MT Desktop** works
-    as is; the Browser can reach the internet at once.
+*   **Network**: the default **NAT** works as is with any of the adapter
+    types **PCnet-FAST III** (the default for type Other), **PCnet-PCI II** or
+    **Intel PRO/1000** (MT Desktop, T Server, MT Server).
 *   **USB**: choose **USB 3.0 (xHCI) Controller** under **Settings → USB**
     to use USB keyboards, mice and flash drives (pass a flash drive through
     with the plus button there).
@@ -476,4 +486,6 @@ RitOS is free software under the **GNU General Public License, version 2 only**
 (`GPL-2.0-only`), the same license as the Linux kernel; see [LICENSE](LICENSE).
 Every source file carries an `SPDX-License-Identifier: GPL-2.0-only` line.
 As with Linux, programs that only use RitOS through the RitOS API and the SDK
-are not covered by the GPL; the fonts keep their own license (OFL).
+are not covered by the GPL; the fonts keep their own license (OFL), and the
+third-party libraries in `third_party/` keep theirs (BearSSL: MIT; stb_image:
+public domain or MIT).
