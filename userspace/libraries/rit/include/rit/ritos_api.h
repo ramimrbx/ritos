@@ -8,6 +8,11 @@
 extern "C" {
 #endif
 
+/* Version 2 adds time, waiting and system information at the end of the
+ * table. New fields are only ever appended, so older programs keep
+ * working. */
+#define RITOS_API_VERSION 2
+
 struct RitOS_API {
 	uint32_t version;
 
@@ -124,6 +129,22 @@ struct RitOS_API {
 	/* Soft analytic drop shadow around (outside) a rounded rect */
 	void (*fb_shadow_rounded_rect)(int x, int y, int w, int h, int r,
 	                               int blur, uint32_t argb);
+
+	// ── Version 2: time, waiting, system information ───────────────────────
+	/* Milliseconds since boot */
+	uint32_t (*uptime_ms)(void);
+	/* Give the CPU to other programs for at least this long */
+	void (*sleep_ms)(uint32_t milliseconds);
+	/* Sleep until keyboard/mouse input arrives or the timeout passes
+	 * (0 = wait forever). Returns 1 when woken by input. */
+	int (*wait_for_input)(uint32_t timeout_ms);
+	/* RAM in bytes: usable at boot / currently free for programs */
+	uint32_t (*memory_total)(void);
+	uint32_t (*memory_free)(void);
+	/* Busy share of the CPU over the last second, 0..1000 */
+	uint32_t (*cpu_load_permille)(void);
+	/* Running programs */
+	int (*process_count)(void);
 };
 
 /* System font faces (Instrument Sans, baked at build time) */

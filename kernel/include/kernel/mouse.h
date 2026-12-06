@@ -18,6 +18,7 @@ typedef struct MouseState {
 
 void mouse_init(void);
 bool mouse_poll(MouseState* state);
+void mouse_discard_pending(void);      /* drop queued pointer events */
 
 #ifdef __cplusplus
 }

@@ -1,4 +1,5 @@
 #include <ritos/window.hpp>
+#include <rit/user_profile.h>
 #include <rit/system.hpp>
 #include <rit/rbx_module.h>
 
@@ -244,7 +245,7 @@ static void execute_command(const char* cmd) {
             char full_path[64];
             int fp_len = 0;
             if (args[0] != '/') {
-                const char* sp = "/users/ramim/documents/";
+                const char* sp = RITOS_HOME_DOCUMENTS;
                 while (sp[fp_len]) { full_path[fp_len] = sp[fp_len]; fp_len++; }
             }
             int al = 0;
@@ -285,7 +286,7 @@ static void execute_command(const char* cmd) {
             char full_path[64];
             int fp_len = 0;
             if (filename[0] != '/') {
-                const char* sp = "/users/ramim/documents/";
+                const char* sp = RITOS_HOME_DOCUMENTS;
                 while (sp[fp_len]) { full_path[fp_len] = sp[fp_len]; fp_len++; }
             }
             int al = 0;
@@ -302,7 +303,7 @@ static void execute_command(const char* cmd) {
             char full_path[64];
             int fp_len = 0;
             if (args[0] != '/') {
-                const char* sp = "/users/ramim/documents/";
+                const char* sp = RITOS_HOME_DOCUMENTS;
                 while (sp[fp_len]) { full_path[fp_len] = sp[fp_len]; fp_len++; }
             }
             int al = 0;
@@ -321,9 +322,9 @@ static void execute_command(const char* cmd) {
     } else if (my_streq(clean_cmd, "wallpaper")) {
         char wp_pattern = 'G';
         char wp_color   = 'B';
-        if (g_api->vfs_exists("/users/ramim/configuration/appearance.txt")) {
+        if (g_api->vfs_exists(RITOS_APPEARANCE_FILE)) {
             int cfg_len = 0;
-            const char* old_cfg = g_api->vfs_read_file("/users/ramim/configuration/appearance.txt", &cfg_len);
+            const char* old_cfg = g_api->vfs_read_file(RITOS_APPEARANCE_FILE, &cfg_len);
             if (old_cfg && cfg_len >= 2) {
                 wp_pattern = old_cfg[0];
                 wp_color   = old_cfg[1];
@@ -345,16 +346,16 @@ static void execute_command(const char* cmd) {
             scroll_add("  grid stars solid checker rain wave brick network", COL_LIGHTGREY);
         } else {
             char new_cfg[3] = { wp_pattern, wp_color, '\0' };
-            g_api->vfs_write_file("/users/ramim/configuration/appearance.txt", new_cfg, 2);
+            g_api->vfs_write_file(RITOS_APPEARANCE_FILE, new_cfg, 2);
             scroll_add("Wallpaper setting saved.", COL_LIGHTGREEN);
             scroll_add("Restart with GUI to see it.", COL_LIGHTGREY);
         }
     } else if (my_streq(clean_cmd, "theme")) {
         char pattern   = 'G';
         char color_char = 'B';
-        if (g_api->vfs_exists("/users/ramim/configuration/appearance.txt")) {
+        if (g_api->vfs_exists(RITOS_APPEARANCE_FILE)) {
             int cfg_len = 0;
-            const char* old_cfg = g_api->vfs_read_file("/users/ramim/configuration/appearance.txt", &cfg_len);
+            const char* old_cfg = g_api->vfs_read_file(RITOS_APPEARANCE_FILE, &cfg_len);
             if (old_cfg && cfg_len >= 2) {
                 pattern    = old_cfg[0];
                 color_char = old_cfg[1];
@@ -367,7 +368,7 @@ static void execute_command(const char* cmd) {
         else { scroll_add("Use: blue|dark|green|red", COL_LIGHTRED); return; }
 
         char new_cfg[3] = { pattern, color_char, '\0' };
-        g_api->vfs_write_file("/users/ramim/configuration/appearance.txt", new_cfg, 2);
+        g_api->vfs_write_file(RITOS_APPEARANCE_FILE, new_cfg, 2);
         scroll_add("Theme saved.", COL_LIGHTGREEN);
     } else if (my_streq(clean_cmd, "sysinfo")) {
         scroll_add("--- System Information ---",  COL_LIGHTCYAN);

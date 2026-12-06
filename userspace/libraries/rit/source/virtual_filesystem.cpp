@@ -1,4 +1,5 @@
 #include <rit/virtual_filesystem.hpp>
+#include <rit/user_profile.h>
 #include <kernel/string.h> // for memcpy
 
 namespace rit {
@@ -40,7 +41,7 @@ void VFS::init() {
 		"architecture: x86\n"
 		"executable format: RBX version 2\n"
 	);
-	create_file("/users/ramim/documents/readme.txt", 
+	create_file(RITOS_HOME_DOCUMENTS "readme.txt", 
 		"Welcome to RitOS C++ OS!\n\n"
 		"This is a custom freestanding\n"
 		"operating system running in\n"
@@ -50,7 +51,7 @@ void VFS::init() {
 		"files, and edit them in this\n"
 		"Text Editor."
 	);
-	create_file("/users/ramim/documents/todo.txt", 
+	create_file(RITOS_HOME_DOCUMENTS "todo.txt", 
 		"- Check memory allocations\n"
 		"- Write a new document\n"
 		"- Modify settings theme"

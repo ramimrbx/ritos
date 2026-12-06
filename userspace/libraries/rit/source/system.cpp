@@ -9,6 +9,11 @@
 #include <kernel/memory.h>
 #include <kernel/framebuffer.h>
 #include <kernel/fat_filesystem.h>
+#include <kernel/interrupts.h>
+#include <kernel/scheduler.h>
+#include <kernel/virtual_memory.h>
+#include <kernel/physical_memory.h>
+#include <kernel/user_layout.h>
 
 namespace rit {
 
@@ -195,11 +200,16 @@ int  System::fb_get_width()  { return ::fb_get_width(); }
 int  System::fb_get_height() { return ::fb_get_height(); }
 int  System::fb_is_avail()   { return ::fb_is_available(); }
 
-void* System::load_rbx(const char* filepath) {
+/* Validate an .rbx file and copy its image into the active address space.
+ * Programs live in the user image area; the pages are created on demand,
+ * so a program can only ever overwrite its own memory. Returns the entry
+ * point, or 0 if the file is missing, damaged or would land elsewhere.
+ * expected_type 0 accepts any type. */
+static uint32_t load_image(const char* filepath, int expected_type) {
 	int length = 0;
 	const char* file_data = VFS::read_file(filepath, &length);
 	if (!file_data || (uint32_t)length < sizeof(rbx_header_t)) {
-		return nullptr;
+		return 0;
 	}
 
 	const rbx_header_t* header = (const rbx_header_t*)file_data;
@@ -208,18 +218,29 @@ void* System::load_rbx(const char* filepath) {
 	// version, target CPU, header layout, payload bounds, and integrity.
 	if (header->magic[0] != 'R' || header->magic[1] != 'B' ||
 	    header->magic[2] != 'X' || header->magic[3] != RBX_MAGIC[3]) {
-		return nullptr;
+		return 0;
 	}
-	if (header->version != RBX_VERSION)              return nullptr;
-	if (header->arch != RBX_ARCH_X86)                return nullptr;
-	if (header->header_size != sizeof(rbx_header_t)) return nullptr;
-	if (header->code_size > (uint32_t)length - sizeof(rbx_header_t)) return nullptr;
+	if (header->version != RBX_VERSION)              return 0;
+	if (header->arch != RBX_ARCH_X86)                return 0;
+	if (header->header_size != sizeof(rbx_header_t)) return 0;
+	if (expected_type && header->type != expected_type) return 0;
+	if (header->code_size > (uint32_t)length - sizeof(rbx_header_t)) return 0;
 	if (header->entry_point < header->load_addr ||
-	    header->entry_point >= header->load_addr + header->code_size) return nullptr;
+	    header->entry_point >= header->load_addr + header->code_size) return 0;
+
+	uint32_t image_size = header->code_size + header->bss_size;
+	if (image_size < header->code_size) return 0;            /* overflow */
+	if (header->load_addr < USER_IMAGE_BASE ||
+	    image_size > USER_IMAGE_END - header->load_addr) return 0;
 
 	const uint8_t* src = (const uint8_t*)(file_data + sizeof(rbx_header_t));
 	if (rbx_checksum(src, header->code_size) != header->checksum) {
-		return nullptr;
+		return 0;
+	}
+
+	// Back the image with pages of the current process
+	if (!vm_map_user(vm_active_space(), header->load_addr, image_size, 1)) {
+		return 0;
 	}
 
 	// Place the image at its load address
@@ -234,7 +255,13 @@ void* System::load_rbx(const char* filepath) {
 		bss[i] = 0;
 	}
 
-	return (void*)header->entry_point;
+	return header->entry_point;
+}
+
+void* System::load_rbx(const char* filepath) {
+	/* Only a program can load modules into itself */
+	if (!scheduler_current_is_user()) return nullptr;
+	return (void*)load_image(filepath, 0);
 }
 
 } // namespace rit
@@ -392,8 +419,20 @@ static void api_fb_stroke_rounded_rect(int x, int y, int w, int h, int r, uint32
 static void api_fb_shadow_rounded_rect(int x, int y, int w, int h, int r, int blur, uint32_t argb)
 	{ ::fb_shadow_rounded_rect(x, y, w, h, r, blur, argb); }
 
+/* ── Time, scheduling and system information (API version 2) ─────────── */
+static uint32_t api_uptime_ms() { return timer_milliseconds(); }
+static void api_sleep_ms(uint32_t ms) { scheduler_sleep_ms(ms); }
+static int  api_wait_for_input(uint32_t timeout_ms) { return scheduler_wait_input(timeout_ms); }
+static uint32_t api_memory_total() { return pmm_total_bytes(); }
+static uint32_t api_memory_free() { return pmm_free_bytes(); }
+static uint32_t api_cpu_load_permille() {
+	uint32_t idle = scheduler_idle_permille();
+	return idle > 1000 ? 0 : 1000 - idle;
+}
+static int api_process_count() { return process_count(); }
+
 static const RitOS_API g_api_table = {
-	.version = 1,
+	.version = RITOS_API_VERSION,
 	.print = api_print,
 	.println = api_println,
 	.clear_screen = api_clear_screen,
@@ -451,10 +490,22 @@ static const RitOS_API g_api_table = {
 	.fb_font_height = api_fb_font_height,
 	.fb_stroke_rounded_rect = api_fb_stroke_rounded_rect,
 	.fb_shadow_rounded_rect = api_fb_shadow_rounded_rect,
+	.uptime_ms = api_uptime_ms,
+	.sleep_ms = api_sleep_ms,
+	.wait_for_input = api_wait_for_input,
+	.memory_total = api_memory_total,
+	.memory_free = api_memory_free,
+	.cpu_load_permille = api_cpu_load_permille,
+	.process_count = api_process_count,
 };
 
 namespace rit {
 const RitOS_API* System::get_api_table() {
 	return &g_api_table;
 }
+}
+
+/* Used by the process loader in the kernel core */
+extern "C" uint32_t program_load_image(const char* path, int expected_type) {
+	return rit::load_image(path, expected_type);
 }

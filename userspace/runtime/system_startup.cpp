@@ -1,14 +1,44 @@
 #include <ritos/interface.hpp>
 #include <rit/virtual_filesystem.hpp>
 #include <rit/system.hpp>
-#include <kernel/input_output.h>
+#include <kernel/debug_log.h>
+#include <kernel/interrupts.h>
+#include <kernel/keyboard.h>
+#include <kernel/mouse.h>
+#include <kernel/scheduler.h>
+#include <kernel/syscall.h>
+#include <kernel/framebuffer.h>
 
-/* Serial debug helper (COM1) */
-static void sdbg(const char* s) {
-    while (*s) {
-        while ((inb(0x3F8+5) & 0x20) == 0) {}
-        outb(0x3F8, *s++);
-    }
+/*
+ * Bring-up of the user environment and the supervisor that keeps it alive.
+ *
+ * The desktop (or the console shell in NOGUI builds) runs as an ordinary
+ * user process. If it crashes, only that process ends: the kernel notices,
+ * tells the user and starts it again.
+ */
+
+#ifdef NOGUI
+static const char* const SHELL_PATH = "/system/shell/console_shell.rbx";
+#else
+static const char* const SHELL_PATH = "/system/shell/desktop.rbx";
+#endif
+
+/* More restarts than this inside RESTART_WINDOW_MS means the shell cannot
+ * start at all; stop instead of looping forever. */
+static const int      MAX_QUICK_RESTARTS = 5;
+static const uint32_t RESTART_WINDOW_MS  = 30000;
+
+static void show_restart_notice() {
+	if (!fb_is_available()) return;
+	int sw = fb_get_width(), sh = fb_get_height();
+	fb_clear_back(0xFF0C0C0Cu);
+	const char* line1 = "The desktop stopped unexpectedly.";
+	const char* line2 = "Starting it again...";
+	fb_draw_text(line1, (sw - fb_text_width(line1, FB_FONT_H2)) / 2, sh / 2 - 30,
+	             FB_FONT_H2, 0xFFFFFFFFu);
+	fb_draw_text(line2, (sw - fb_text_width(line2, FB_FONT_BODY)) / 2, sh / 2 + 10,
+	             FB_FONT_BODY, 0xFFB8C2D6u);
+	fb_flush();
 }
 
 extern "C" {
@@ -20,45 +50,48 @@ extern "C" {
 	void ritos_load_embedded_apps(void);
 
 	void ritos_launch_gui() {
-		sdbg("launch_gui: VFS init\r\n");
-		// 1. Initialize Virtual File System
+		debug_log("launch_gui: VFS init\n");
 		rit::VFS::init();
 
-		sdbg("launch_gui: load_embedded_apps\r\n");
-		// 2. Load the embedded .rbx applications into the VFS
+		debug_log("launch_gui: load_embedded_apps\n");
 		ritos_load_embedded_apps();
 
-		sdbg("launch_gui: init_mouse\r\n");
-		// 3. Initialize mouse driver
+		debug_log("launch_gui: input devices\n");
+		keyboard_init();
 		rit::System::init_mouse();
 
-#ifdef NOGUI
-		sdbg("launch_gui: load nogui_shell\r\n");
-		void* entry = rit::System::load_rbx("/system/shell/console_shell.rbx");
-		if (entry != nullptr) {
-			typedef void (*shell_entry_t)(const RitOS_API* api);
-			((shell_entry_t)entry)(rit::System::get_api_table());
-		} else {
-			rit::System::clear_screen();
-			rit::System::println("CRITICAL ERROR: Failed to load /system/shell/console_shell.rbx!");
-			while (1) { __asm__ volatile("cli; hlt"); }
+		syscall_init(rit::System::get_api_table());
+
+		int restarts = 0;
+		uint32_t window_start = timer_milliseconds();
+		for (;;) {
+			debug_log("launch_gui: starting ");
+			debug_log(SHELL_PATH);
+			debug_log("\n");
+			int pid = process_spawn(SHELL_PATH, syscall_gate_table());
+			if (pid < 0) {
+				kernel_panic("The desktop could not be started",
+				             "The shell program is missing or damaged.");
+			}
+
+			while (process_is_alive(pid)) scheduler_sleep_ms(100);
+
+			uint32_t now = timer_milliseconds();
+			if (now - window_start > RESTART_WINDOW_MS) {
+				window_start = now;
+				restarts = 0;
+			}
+			if (++restarts > MAX_QUICK_RESTARTS) {
+				kernel_panic("The desktop keeps stopping",
+				             "It was restarted several times in a row and failed again.");
+			}
+			debug_log("launch_gui: shell ended, restarting\n");
+			show_restart_notice();
+			scheduler_sleep_ms(1500);
+			/* Clicks and keys meant for the old desktop must not reach
+			 * the new one */
+			keyboard_discard_pending();
+			mouse_discard_pending();
 		}
-#else
-		sdbg("launch_gui: load desktop.rbx\r\n");
-		void* entry = rit::System::load_rbx("/system/shell/desktop.rbx");
-		sdbg("launch_gui: desktop loaded, calling entry\r\n");
-		if (entry != nullptr) {
-			typedef void (*desktop_entry_t)(const RitOS_API* api);
-			desktop_entry_t run_desktop = (desktop_entry_t)entry;
-			sdbg("launch_gui: run_desktop calling\r\n");
-			run_desktop(rit::System::get_api_table());
-			sdbg("launch_gui: run_desktop returned\r\n");
-		} else {
-			sdbg("launch_gui: desktop.rbx load FAILED\r\n");
-			rit::System::clear_screen();
-			rit::System::println("CRITICAL ERROR: Failed to load /system/shell/desktop.rbx!");
-			while (1) { __asm__ volatile("cli; hlt"); }
-		}
-#endif
 	}
 }

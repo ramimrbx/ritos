@@ -1,7 +1,19 @@
 #include <kernel/keyboard.h>
 #include <kernel/input_output.h>
+#include <kernel/interrupts.h>
+#include <kernel/scheduler.h>
 
-static const char scancode_map[128] = {
+/*
+ * PS/2 keyboard (scan code set 1, as translated by the controller).
+ *
+ * IRQ 1 reads every scan code the moment it arrives and turns key presses
+ * into characters in a small queue, so nothing is lost while a program is
+ * busy. keyboard_poll() takes characters out of that queue.
+ */
+
+/* Arrow keys keep the codes programs already use: 0x1E up, 0x1F down,
+ * 0x1C left, 0x1D right. */
+static const char g_normal[128] = {
     0,  27, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', '\b',
   '\t', 'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\n',
     0,  'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`',   0,
@@ -10,27 +22,92 @@ static const char scancode_map[128] = {
      0,   0, 0x1E,   0,   0, 0x1C,   0, 0x1D,   0,   0, 0x1F,   0,   0,   0
 };
 
+static const char g_shifted[128] = {
+    0,  27, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', '\b',
+  '\t', 'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', '\n',
+    0,  'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~',   0,
+   '|', 'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?',   0,   '*',   0,
+   ' ',   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
+     0,   0, 0x1E,   0,   0, 0x1C,   0, 0x1D,   0,   0, 0x1F,   0,   0,   0
+};
+
+#define SC_LEFT_SHIFT  0x2A
+#define SC_RIGHT_SHIFT 0x36
+#define SC_CAPS_LOCK   0x3A
+#define SC_EXTENDED    0xE0
+
+#define QUEUE_SIZE 64
+
+static volatile char     g_queue[QUEUE_SIZE];
+static volatile uint32_t g_head = 0, g_tail = 0;
+static int g_shift = 0, g_caps = 0, g_extended = 0;
+static int g_installed = 0;
+
+static void queue_push(char c) {
+	uint32_t next = (g_head + 1) % QUEUE_SIZE;
+	if (next == g_tail) return;            /* full: drop */
+	g_queue[g_head] = c;
+	g_head = next;
+}
+
+static void handle_scancode(uint8_t sc) {
+	if (sc == SC_EXTENDED) { g_extended = 1; return; }
+	int released = sc & 0x80;
+	uint8_t code = sc & 0x7F;
+	int extended = g_extended;
+	g_extended = 0;
+
+	if (code == SC_LEFT_SHIFT || code == SC_RIGHT_SHIFT) {
+		if (!extended) g_shift = !released;   /* E0 2A is a fake shift */
+		return;
+	}
+	if (released) return;
+	if (code == SC_CAPS_LOCK) { g_caps = !g_caps; return; }
+
+	char c = g_shift ? g_shifted[code] : g_normal[code];
+	if (g_caps && !extended) {
+		if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+		else if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+	}
+	if (extended && code == 0x35) c = '/';    /* keypad divide */
+	if (extended && code == 0x1C) c = '\n';   /* keypad enter  */
+	if (c) queue_push(c);
+}
+
+static void keyboard_irq(void) {
+	/* Data from the keyboard (not the mouse) waiting in the controller */
+	while ((inb(0x64) & 0x21) == 0x01) {
+		handle_scancode(inb(0x60));
+	}
+	scheduler_notify_input();
+}
+
+void keyboard_init(void) {
+	if (g_installed) return;
+	g_installed = 1;
+	irq_install(1, keyboard_irq);
+}
+
+void keyboard_discard_pending(void) {
+	int flag = irq_save();
+	g_tail = g_head;
+	irq_restore(flag);
+}
+
 bool keyboard_poll(char* out_char) {
-	uint8_t status = inb(0x64);
-	// Data must be available and NOT from auxiliary device (bit 0 set, bit 5 clear)
-	if ((status & 1) == 0 || (status & 0x20) != 0) {
-		return false;
+	if (!g_installed) {
+		/* Before interrupts are running: read the controller directly */
+		uint8_t status = inb(0x64);
+		if ((status & 1) == 0 || (status & 0x20) != 0) return false;
+		handle_scancode(inb(0x60));
 	}
-
-	uint8_t scancode = inb(0x60);
-
-	// We only process press events (bit 7 clear)
-	if (scancode & 0x80) {
-		return false;
+	int flag = irq_save();
+	bool got = false;
+	if (g_tail != g_head) {
+		*out_char = g_queue[g_tail];
+		g_tail = (g_tail + 1) % QUEUE_SIZE;
+		got = true;
 	}
-
-	if (scancode < 128) {
-		char c = scancode_map[scancode];
-		if (c != 0) {
-			*out_char = c;
-			return true;
-		}
-	}
-
-	return false;
+	irq_restore(flag);
+	return got;
 }

@@ -1,4 +1,5 @@
 #include <ritos/window.hpp>
+#include <rit/user_profile.h>
 #include <ritos/fluent.hpp>
 #include <rit/system.hpp>
 #include <rit/rbx_module.h>
@@ -45,14 +46,14 @@ static const uint32_t* rbx_icon(const char* path) {
     return (const uint32_t*)(data + h->icon_offset);
 }
 
-/* Populate the desktop from /desktop/*.stct shortcut files */
+/* Populate the desktop from the .stct shortcut files in the desktop folder */
 static void load_shortcuts() {
     g_shortcut_count = 0;
     const char* files[64];
     int n = g_api->vfs_get_file_list(files, 64);
     for (int i = 0; i < n && g_shortcut_count < MAX_SHORTCUTS; i++) {
         const char* f = files[i];
-        const char* pre = "/users/ramim/desktop/";
+        const char* pre = RITOS_HOME_DESKTOP;
         int p = 0; while (pre[p] && f[p] == pre[p]) p++;
         if (pre[p]) continue;
         int fl = 0; while (f[fl]) fl++;
@@ -230,8 +231,8 @@ public:
           m_dragged_window(nullptr), m_drag_offset_x(0), m_drag_offset_y(0),
           m_start_menu_open(false), m_taskbar(nullptr), m_startmenu(nullptr) {
         for (int i = 0; i < 16; i++) m_windows[i] = nullptr;
-        if (!g_api->vfs_exists("/users/ramim/configuration/appearance.txt"))
-            g_api->vfs_write_file("/users/ramim/configuration/appearance.txt", "W", 1);
+        if (!g_api->vfs_exists(RITOS_APPEARANCE_FILE))
+            g_api->vfs_write_file(RITOS_APPEARANCE_FILE, "W", 1);
         if (g_api->fb_is_available()) {
             m_mouse_px = g_api->fb_get_width()  / 2;
             m_mouse_py = g_api->fb_get_height() / 2;
@@ -482,7 +483,7 @@ public:
 
             /* Background: wallpaper unless config says solid (or no blob) */
             int clen = 0;
-            const char* cfg = g_api->vfs_read_file("/users/ramim/configuration/appearance.txt", &clen);
+            const char* cfg = g_api->vfs_read_file(RITOS_APPEARANCE_FILE, &clen);
             bool want_wp = !(cfg && clen > 0 && cfg[0] == 'S');
             if (!(want_wp && g_api->fb_draw_wallpaper()))
                 g_api->fb_fill_rect(0, 0, sw, sh, C_DESK_SOLID);
@@ -619,8 +620,10 @@ extern "C" void _start(const RitOS_API* api) {
     while (1) {
         int mx=prev_mx, my=prev_my;
         uint8_t buttons=prev_buttons;
+        bool had_input = false;
 
         if (api->poll_mouse_px(&mx, &my, &buttons)) {
+            had_input = true;
             if (mx!=prev_mx || my!=prev_my || buttons!=prev_buttons) {
                 bool clicked = buttons != prev_buttons;
                 bool hot     = g_desktop->in_hot_zone(mx, my);
@@ -639,6 +642,7 @@ extern "C" void _start(const RitOS_API* api) {
 
         char key=0;
         if (api->poll_keyboard(&key)) {
+            had_input = true;
             if (key=='\t' && !g_desktop->start_menu_open()) {
                 g_desktop->cycle_focus();
             } else if (key==27) {
@@ -665,6 +669,14 @@ extern "C" void _start(const RitOS_API* api) {
             prev_sec = cs;
         }
 
-        for (volatile uint32_t i = 0; i < 40000; i++) __asm__ volatile("nop");
+        /* Nothing to do: sleep until input arrives, waking a few times a
+         * second for the clock. Older kernels without wait_for_input get
+         * the old short spin. */
+        if (had_input) continue;          /* more may be queued */
+        if (api->version >= 2 && api->wait_for_input) {
+            api->wait_for_input(50);
+        } else {
+            for (volatile uint32_t i = 0; i < 40000; i++) __asm__ volatile("nop");
+        }
     }
 }

@@ -8,7 +8,9 @@
 extern "C" {
 #endif
 
+void keyboard_init(void);       /* start interrupt-driven input */
 bool keyboard_poll(char* out_char);
+void keyboard_discard_pending(void);   /* drop queued keys */
 
 #ifdef __cplusplus
 }

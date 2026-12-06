@@ -1,4 +1,5 @@
 #include <ritos/fluent.hpp>
+#include <rit/user_profile.h>
 #include <rit/system.hpp>
 #include <rit/rbx_module.h>
 #include <rit/rbx_format.h>
@@ -27,7 +28,7 @@ static int sm_h() {
 }
 static int sm_y() { return g_api->fb_get_height() - fluent::TASKBAR_H - 8 - sm_h(); }
 
-/* Menu entries are /launcher/*.stct shortcut files: the label is the
+/* Menu entries are the .stct shortcut files in the launcher folder: the label is the
  * shortcut filename (extension hidden), the icon comes embedded in the
  * target .rbx. */
 #define SM_MAX_ITEMS 12
@@ -49,7 +50,7 @@ static void sm_load_items() {
     int n = g_api->vfs_get_file_list(files, 64);
     for (int i = 0; i < n && sm_count < SM_MAX_ITEMS; i++) {
         const char* f = files[i];
-        const char* pre = "/users/ramim/launcher/";
+        const char* pre = RITOS_HOME_LAUNCHER;
         int p = 0; while (pre[p] && f[p] == pre[p]) p++;
         if (pre[p]) continue;
         int fl = 0; while (f[fl]) fl++;
@@ -199,7 +200,7 @@ extern "C" rbx_module* rbx_module_init(const RitOS_API* api, const Desktop_Inter
         rit::System::fb_fill_circle(x + 40, ay, 14, fluent::ACCENT);
         fluent::text_centered("R", fluent::TEXT_WHITE, x + 26, 28, ay - 8,
                               fluent::FONT_TITLE);
-        fluent::text("ramim", fluent::TEXT, x + 64, ay - 9, fluent::FONT_TITLE);
+        fluent::text(RITOS_USER_NAME, fluent::TEXT, x + 64, ay - 9, fluent::FONT_TITLE);
 
         /* restart + power buttons (36x36) */
         int pwx = x + w - 24 - 36;

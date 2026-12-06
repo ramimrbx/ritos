@@ -6,6 +6,9 @@ ARCH ?= x86
 
 NOGUI ?= 0
 
+# Account the desktop belongs to: home folder /users/$(USER_NAME)
+USER_NAME ?= ramim
+
 .DEFAULT_GOAL := all
 
 # All build artifacts live under build/, mirroring the source tree layout:
@@ -23,7 +26,7 @@ include architecture/$(ARCH)/architecture.mk
 # Include roots: architecture headers first so a port can provide/override
 # <kernel/...> headers (e.g. input_output.h), then portable kernel headers,
 # generated asset headers, then the userspace layers in dependency order.
-INC_C   = -Iarchitecture/$(ARCH)/include -Ikernel/include -Iassets/generated
+INC_C   = -Iarchitecture/$(ARCH)/include -Ikernel/include -Iassets/generated -Iuserspace/libraries/rit/include
 INC_CXX = $(INC_C) -Iuserspace/interface/include -Iuserspace/libraries/rit/include -Iuserspace/libraries/graphical_interface/include
 
 CFLAGS = $(TARGET_CFLAGS) -ffreestanding -O2 -Wall -Wextra -fno-pie -fno-pic -fno-stack-protector $(INC_C) -nostdlib -MMD -MP
@@ -32,25 +35,29 @@ ASFLAGS = $(TARGET_ASFLAGS)
 LDFLAGS = -m $(TARGET_LDEMU) -T $(LINKER_SCRIPT) -nostdlib -no-pie
 LDFLAGS_APP = -m $(TARGET_LDEMU) -nostdlib
 
+CXXFLAGS += -DRITOS_USER_NAME=\"$(USER_NAME)\"
+
 ifeq ($(NOGUI),1)
 CXXFLAGS += -DNOGUI=1
 endif
 
-# App Addresses
-desktop_ADDR        = 0x2000040
-taskbar_ADDR        = 0x2100040
-start_menu_ADDR     = 0x2200040
-status_bars_ADDR    = 0x2300040
-calculator_ADDR     = 0x2400040
-text_editor_ADDR    = 0x2500040
-file_manager_ADDR   = 0x2600040
-calendar_ADDR       = 0x2700040
-settings_ADDR       = 0x2800040
-clock_ADDR          = 0x2900040
-system_monitor_ADDR = 0x2A00040
-terminal_ADDR       = 0x2B00040
-image_viewer_ADDR   = 0x2C00040
-console_shell_ADDR  = 0x2000040
+# App load addresses. Programs live in the user image area of their
+# process (0x40000000 and up, see kernel/include/kernel/user_layout.h), one
+# megabyte apart so the desktop and the modules it loads never overlap.
+desktop_ADDR        = 0x40000040
+taskbar_ADDR        = 0x40100040
+start_menu_ADDR     = 0x40200040
+status_bars_ADDR    = 0x40300040
+calculator_ADDR     = 0x40400040
+text_editor_ADDR    = 0x40500040
+file_manager_ADDR   = 0x40600040
+calendar_ADDR       = 0x40700040
+settings_ADDR       = 0x40800040
+clock_ADDR          = 0x40900040
+system_monitor_ADDR = 0x40A00040
+terminal_ADDR       = 0x40B00040
+image_viewer_ADDR   = 0x40C00040
+console_shell_ADDR  = 0x40000040
 
 # App Targets (shell components live in userspace/shell/, ordinary
 # applications in userspace/applications/)
@@ -71,8 +78,8 @@ APPS_RBX = $(foreach app,$(APPS),$(BUILD)/$(call app_dir,$(app))/$(app).rbx)
 app_vfs_dir = /system/$(if $(filter $(1),$(SHELL_APPS) console_shell),shell,executables)
 
 # Shortcuts (.stct): tiny files whose content is the target executable path.
-# Desktop icons come from /users/ramim/desktop, start-menu entries from
-# /users/ramim/launcher. Underscores in names display as spaces.
+# Desktop icons come from /users/$(USER_NAME)/desktop, start-menu entries
+# from /users/$(USER_NAME)/launcher. Underscores in names display as spaces.
 DESKTOP_SHORTCUTS  = System_Monitor=system_monitor Calculator=calculator Text_Editor=text_editor File_Manager=file_manager Clock=clock Calendar=calendar Settings=settings Terminal=terminal
 LAUNCHER_SHORTCUTS = $(DESKTOP_SHORTCUTS) Image_Viewer=image_viewer
 
@@ -83,8 +90,8 @@ STCT_DIR  = $(BUILD)/shortcuts
 # Everything embed_filesystem packs into the VFS image, as
 # <vfs-path>=<built-file>
 EMBED_FILES = $(foreach app,$(APPS),$(call app_vfs_dir,$(app))/$(app).rbx=$(BUILD)/$(call app_dir,$(app))/$(app).rbx) \
-              $(foreach s,$(DESKTOP_SHORTCUTS),/users/ramim/desktop/$(call stct_name,$(s)).stct=$(STCT_DIR)/desktop/$(call stct_name,$(s)).stct) \
-              $(foreach s,$(LAUNCHER_SHORTCUTS),/users/ramim/launcher/$(call stct_name,$(s)).stct=$(STCT_DIR)/launcher/$(call stct_name,$(s)).stct)
+              $(foreach s,$(DESKTOP_SHORTCUTS),/users/$(USER_NAME)/desktop/$(call stct_name,$(s)).stct=$(STCT_DIR)/desktop/$(call stct_name,$(s)).stct) \
+              $(foreach s,$(LAUNCHER_SHORTCUTS),/users/$(USER_NAME)/launcher/$(call stct_name,$(s)).stct=$(STCT_DIR)/launcher/$(call stct_name,$(s)).stct)
 
 # Kernel files: portable core + the port's drivers
 C_SOURCES = $(wildcard kernel/core/*.c kernel/drivers/*.c kernel/library/*.c) \
@@ -248,7 +255,7 @@ clean-assets:
 	rm -f assets/generated/font_8x16.h assets/generated/icons_32.h
 
 run: $(IMAGE)
-	$(QEMU) $(IMAGE)
+	$(QEMU) $(IMAGE) -m 256 -serial stdio
 
 gui:
 	$(MAKE) clean

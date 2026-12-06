@@ -1,4 +1,5 @@
 #include <ritos/application_windows.hpp>
+#include <rit/user_profile.h>
 #include <ritos/fluent.hpp>
 #include <rit/virtual_filesystem.hpp>
 
@@ -59,32 +60,74 @@ void SystemMonitorWindow::draw() {
 	int cy = by + 28;
 	card(bx, cy, bw, 130);
 	const char* labels[] = { "OS name", "CPU architecture", "Compiler", "Filesystem" };
-	const char* vals[]   = { "RitOS v0.4.0", "x86 (32-bit)", "gcc-elf (C++)", "RAM VirtFS" };
+	const char* vals[]   = { "RitOS v0.5.0", "x86 (32-bit)", "gcc-elf (C++)", "RAM VirtFS" };
 	for (int i = 0; i < 4; i++) {
 		fluent::text(labels[i], fluent::TEXT_SEC, bx + 16, cy + 14 + i * 28);
 		fluent::text(vals[i],   fluent::TEXT,     bx + bw / 2, cy + 14 + i * 28);
 		if (i < 3) rit::System::fb_draw_hline_px(bx + 12, cy + 36 + i * 28, bw - 24, fluent::STROKE);
 	}
 
-	/* Memory card with usage bar */
+	/* Memory card with usage bar. Kernels with API version 2 report the
+	 * whole machine; older ones only the kernel heap (of a 64MB cap). */
 	int my2 = cy + 142;
 	card(bx, my2, bw, 84);
 	fluent::text("Memory", fluent::TEXT_SEC, bx + 16, my2 + 12);
 
-	size_t heap = rit::System::get_heap_usage();
-	char hbuf[16]; int_to_str((int)(heap / 1024), hbuf);
-	int hl = 0; while (hbuf[hl]) hl++;
-	hbuf[hl] = ' '; hbuf[hl+1] = 'K'; hbuf[hl+2] = 'B'; hbuf[hl+3] = '\0';
+	uint32_t used_kb, total_kb;
+	bool whole_machine = g_api && g_api->version >= 2 && g_api->memory_total;
+	if (whole_machine) {
+		total_kb = g_api->memory_total() / 1024;
+		uint32_t free_kb = g_api->memory_free() / 1024;
+		used_kb = total_kb > free_kb ? total_kb - free_kb : 0;
+	} else {
+		used_kb  = (uint32_t)(rit::System::get_heap_usage() / 1024);
+		total_kb = 64 * 1024;
+	}
+	char hbuf[40];
+	if (whole_machine) {
+		char a[12], b[12];
+		int_to_str((int)(used_kb / 1024), a);
+		int_to_str((int)(total_kb / 1024), b);
+		int n = 0;
+		for (int k = 0; a[k]; k++) hbuf[n++] = a[k];
+		const char* mid = " MB of ";
+		for (int k = 0; mid[k]; k++) hbuf[n++] = mid[k];
+		for (int k = 0; b[k]; k++) hbuf[n++] = b[k];
+		hbuf[n++] = ' '; hbuf[n++] = 'M'; hbuf[n++] = 'B'; hbuf[n] = '\0';
+	} else {
+		int_to_str((int)used_kb, hbuf);
+		int hl = 0; while (hbuf[hl]) hl++;
+		hbuf[hl] = ' '; hbuf[hl+1] = 'K'; hbuf[hl+2] = 'B'; hbuf[hl+3] = '\0';
+	}
 	fluent::text(hbuf, fluent::TEXT, bx + bw - 16 - fluent::text_w(hbuf), my2 + 12);
 
-	/* bar: heap usage out of 64MB cap */
 	int bar_w = bw - 32;
-	int used  = (int)(heap / 1024);          /* KB    */
-	int frac  = used * bar_w / (64 * 1024);  /* of 64MB, 32-bit safe */
+	int frac  = total_kb ? (int)(used_kb * (uint32_t)bar_w / total_kb) : 0;   /* < 2^32 up to 1 GB */
 	if (frac > bar_w) frac = bar_w;
 	if (frac < 2) frac = 2;
 	fluent::rrect(bx + 16, my2 + 44, bar_w, 10, 5, fluent::STROKE);
 	fluent::rrect(bx + 16, my2 + 44, frac, 10, 5, fluent::ACCENT);
+
+	/* Processor card: load over the last second and running programs */
+	if (g_api && g_api->version >= 2 && g_api->cpu_load_permille) {
+		int cy2 = my2 + 96;
+		card(bx, cy2, bw, 56);
+		fluent::text("Processor", fluent::TEXT_SEC, bx + 16, cy2 + 20);
+		uint32_t load = g_api->cpu_load_permille();
+		char lb[32], num[12];
+		int_to_str((int)(load / 10), num);
+		int n = 0;
+		for (int k = 0; num[k]; k++) lb[n++] = num[k];
+		const char* tail = "% busy, ";
+		for (int k = 0; tail[k]; k++) lb[n++] = tail[k];
+		int_to_str(g_api->process_count(), num);
+		for (int k = 0; num[k]; k++) lb[n++] = num[k];
+		const char* tail2 = g_api->process_count() == 1 ? " program" : " programs";
+		for (int k = 0; tail2[k]; k++) lb[n++] = tail2[k];
+		lb[n] = '\0';
+		fluent::text(lb, fluent::TEXT, bx + bw - 16 - fluent::text_w(lb), cy2 + 20);
+		my2 += 68;
+	}
 
 	/* Clock card */
 	int ty = my2 + 96;
@@ -228,7 +271,7 @@ TextEditorWindow::TextEditorWindow(int x, int y, int w, int h)
 }
 
 void TextEditorWindow::open_file(const char* filename) {
-	int i = 0; while (filename[i] && i < 31) { m_filename[i]=filename[i]; i++; } m_filename[i]='\0';
+	int i = 0; while (filename[i] && i < (int)sizeof(m_filename) - 1) { m_filename[i]=filename[i]; i++; } m_filename[i]='\0';
 	const char* content = rit::VFS::read_file(m_filename);
 	m_buf_len = 0;
 	if (content) while (content[m_buf_len] && m_buf_len < 511) { m_buffer[m_buf_len]=content[m_buf_len]; m_buf_len++; }
@@ -237,7 +280,7 @@ void TextEditorWindow::open_file(const char* filename) {
 
 void TextEditorWindow::save_file() {
 	if (m_filename[0] == '\0') {
-		str_copy(m_filename, "/users/ramim/documents/untitled.txt", 32);
+		str_copy(m_filename, RITOS_HOME_DOCUMENTS "untitled.txt", sizeof(m_filename));
 		rit::VFS::create_file(m_filename, m_buffer);
 	} else {
 		if (!rit::VFS::exists(m_filename)) rit::VFS::create_file(m_filename, m_buffer);
@@ -464,8 +507,8 @@ void SettingsWindow::draw() {
 	if (m_page == 0) {
 		/* Personalization: background mode */
 		char mode = 'W';
-		if (rit::VFS::exists("/users/ramim/configuration/appearance.txt")) {
-			const char* cfg = rit::VFS::read_file("/users/ramim/configuration/appearance.txt");
+		if (rit::VFS::exists(RITOS_APPEARANCE_FILE)) {
+			const char* cfg = rit::VFS::read_file(RITOS_APPEARANCE_FILE);
 			if (cfg && cfg[0]) mode = cfg[0];
 		}
 		card(cx, cy, cw, 110);
@@ -491,7 +534,7 @@ void SettingsWindow::draw() {
 	} else {
 		card(cx, cy, cw, 130);
 		fluent::text("RitOS", fluent::TEXT, cx + 16, cy + 14);
-		fluent::text("Version 0.4.0", fluent::TEXT_SEC, cx + 16, cy + 38);
+		fluent::text("Version 0.5.0", fluent::TEXT_SEC, cx + 16, cy + 38);
 		fluent::text("A hobby operating system for x86", fluent::TEXT_SEC, cx + 16, cy + 62);
 		fluent::text("Fluent UI shell over a RAM filesystem", fluent::TEXT_SEC, cx + 16, cy + 86);
 	}
@@ -511,7 +554,7 @@ void SettingsWindow::handle_click(int mx, int my) {
 	(void)ww;
 
 	if (m_page == 0) {
-		const char* cfgp = "/users/ramim/configuration/appearance.txt";
+		const char* cfgp = RITOS_APPEARANCE_FILE;
 		if (in_rect(mx, my, cx + 16, cy + 62, 130, 32)) {
 			if (rit::VFS::exists(cfgp)) rit::VFS::write_file(cfgp, "W");
 			else rit::VFS::create_file(cfgp, "W");

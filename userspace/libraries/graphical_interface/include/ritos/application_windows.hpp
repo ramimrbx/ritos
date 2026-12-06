@@ -33,7 +33,7 @@ class TextEditorWindow : public Window {
 private:
 	char m_buffer[512];
 	int m_buf_len;
-	char m_filename[32];
+	char m_filename[96];
 
 public:
 	TextEditorWindow(int x, int y, int w, int h);

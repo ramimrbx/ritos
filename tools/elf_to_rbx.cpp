@@ -117,9 +117,14 @@ int main(int argc, char* argv[]) {
         if (phdr.p_type != 1) continue; // PT_LOAD only
         // ld emits a segment that maps nothing but the ELF/program headers
         // themselves; that's toolchain bookkeeping, not program image, and
-        // has no place in an .rbx.
+        // has no place in an .rbx. A segment that is pure .bss also has
+        // p_offset 0 and no file bytes, but it must be kept: its memsz is
+        // the zeroed memory the program relies on.
         uint32_t hdr_region_end = header.e_phoff + (uint32_t)header.e_phnum * header.e_phentsize;
-        if (phdr.p_offset + phdr.p_filesz <= hdr_region_end) continue;
+        bool headers_only = phdr.p_filesz > 0 && phdr.p_memsz == phdr.p_filesz &&
+                            phdr.p_offset + phdr.p_filesz <= hdr_region_end;
+        if (headers_only) continue;
+        if (phdr.p_memsz == 0) continue;
         load_segments.push_back(phdr);
     }
 

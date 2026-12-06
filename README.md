@@ -1,6 +1,8 @@
 # RitOS - Modern C++ Operating System
 
-RitOS is a custom x86 32-bit freestanding operating system designed with a custom C++ GUI Desktop environment running in VGA Text Mode (80x25 characters, 16 colors). It features a Virtual File System, File Explorer with CRUD actions, a Text Editor, a Calculator, Clock, Calendar, System Monitor, and custom block-art icons.
+RitOS is a custom x86 32-bit freestanding operating system with its own kernel and a C++ graphical desktop drawn on a linear framebuffer (up to 1920x1080, 32-bit colour, antialiased Instrument Sans text). VGA text mode (80x25) remains only as a fallback when no framebuffer is available.
+
+The kernel runs interrupt-driven, with paging and preemptive multitasking: the desktop and its apps run as a user-mode process (ring 3) and reach the kernel only through the system gate, so a crashing program can no longer take the whole system down. It features a Virtual File System, File Explorer with CRUD actions, a Text Editor, a Calculator, Clock, Calendar, System Monitor, Terminal and Image Viewer.
 
 ---
 
@@ -58,7 +60,7 @@ make
 
 Upon successful compilation, two main targets will be generated under `build/`:
 *   `build/ritos.bin`: The raw kernel ELF binary.
-*   `build/ritos.iso`: The bootable ISO image containing the GRUB bootloader configuration and the kernel binary.
+*   `build/ritos-v<version>.iso`: The bootable ISO image containing the GRUB bootloader configuration and the kernel binary.
 
 ---
 
@@ -75,10 +77,15 @@ architecture/   One subdirectory per CPU/platform port (see architecture/README.
   x86/            the i386 BIOS/GRUB port (the only one implemented today)
     architecture.mk  toolchain, target flags, image packaging for this port
     boot/            multiboot entry (boot.s), GRUB config, linker script
-    drivers/         PS/2 keyboard & mouse, VGA terminal, power, ATA disk
-    include/         architecture-provided <kernel/...> headers (input_output.h)
+    cpu/             GDT/TSS/IDT, interrupt entry, PIC + PIT, paging,
+                     thread switching, system gate stubs
+    drivers/         PS/2 keyboard & mouse (interrupt driven), serial log,
+                     VGA terminal, power, ATA disk, Bochs display
+    include/         architecture-provided <kernel/...> headers (input_output.h,
+                     x86_cpu.h)
 kernel/         The portable kernel
-  core/           kernel entry, memory management
+  core/           kernel entry, kernel heap, page-frame allocator, scheduler
+                  and processes, system calls
   drivers/        hardware-independent drivers (framebuffer renderer,
                   FAT filesystem driver over the storage interface)
   library/        freestanding helpers (string)
@@ -140,8 +147,8 @@ executable itself — nothing is hardcoded in the desktop.
 Desktop icons and start-menu entries are **shortcut files**, not hardcoded
 lists. A `.stct` file's content is simply the path of the target executable
 (e.g. `/system/executables/clock.rbx`). The desktop shows every shortcut in
-the current user's `/users/ramim/desktop` folder; the start menu shows
-everything in `/users/ramim/launcher`. The displayed name is
+the current user's `/users/<user>/desktop` folder; the start menu shows
+everything in `/users/<user>/launcher`. The displayed name is
 the shortcut's filename with the extension hidden, and the icon is read from
 the target `.rbx`. In the File Explorer, shortcuts appear with their full
 `.stct` name, and opening one launches its target.
@@ -155,11 +162,69 @@ RitOS organizes its own filesystem by who owns the data and when it changes:
 ```
 /system/         the OS itself: shell components and executables (.rbx),
                  manifest.txt
-/users/ramim/    the user's world: desktop/ and launcher/ shortcuts,
+/users/<user>/   the user's world: desktop/ and launcher/ shortcuts,
                  documents/, configuration/
 /volumes/        mounted real storage (see below)
 /temporary/      scratch space
 ```
+
+The account name is set at build time (default `ramim`) and every per-user
+path is derived from it in `userspace/libraries/rit/include/rit/user_profile.h`:
+
+```bash
+make USER_NAME=rahim
+```
+
+---
+
+## ⚙️ Kernel
+
+### Interrupts and time
+The x86 port installs its own GDT (with a TSS for ring changes), an IDT with
+handlers for all CPU exceptions, remaps the 8259 PIC to vectors 32-47 and runs
+the PIT at 1000 Hz. Keyboard (IRQ 1) and mouse (IRQ 12) are read the moment
+data arrives and queued, so no key press or click is lost while a program is
+busy. The keyboard understands Shift and Caps Lock. Kernel faults show a crash
+screen with the register state instead of silently freezing; kernel
+diagnostics go to the serial port (`make run` prints them to the terminal).
+
+### Memory
+* **Kernel heap** - right after the kernel image, sized at boot from the RAM
+  the bootloader reports (16-64 MiB).
+* **Page-frame allocator** - every other usable 4 KiB frame from the
+  bootloader's memory map (multiboot 1 and 2).
+* **Paging** - the first 1 GiB of physical memory is mapped 1:1 for the
+  kernel. Programs may read it but never write it, and page 0 is not
+  accessible to programs at all. Each process gets its own user half:
+
+```
+0x40000000  program images (.rbx load addresses)
+0x80000000  process heap, grown on demand
+0xBFE00000  stack (1 MiB)
+0xBFF00000  per-process runtime page
+```
+
+### Processes and scheduling
+Threads are scheduled round robin with a 10 ms time slice; the timer preempts
+user code and the idle loop, kernel code runs to completion. A process is an
+address space plus its threads. The desktop runs as process 1: a kernel
+supervisor thread starts it, and if it ever crashes the supervisor shows a
+notice and starts it again. The CPU halts when nothing is ready to run, and
+the desktop sleeps until input arrives instead of spinning.
+
+### The system gate
+Programs still use the familiar `RitOS_API` table. Inside a process that
+table is the *gate table*: each slot is a small stub that traps into the
+kernel (`int 0x80`) with its slot number. The kernel checks every pointer it
+is asked to write through before calling the real function, and memory
+allocation and the launch handler are served inside the process itself.
+API version 2 adds `uptime_ms`, `sleep_ms`, `wait_for_input`,
+`memory_total`, `memory_free`, `cpu_load_permille` and `process_count`; new
+entries are only ever appended, so older programs keep working.
+
+Current limitation: the desktop loads its apps as modules into its own
+process, so an app crash restarts the desktop (the system keeps running).
+Giving every app its own process is the next step.
 
 ---
 
@@ -176,7 +241,7 @@ read and write files on FAT16/FAT32 volumes. In the Terminal:
 
 Attach a disk in QEMU with:
 ```bash
-qemu-system-i386 -cdrom build/ritos.iso -boot d \
+qemu-system-i386 -cdrom build/ritos-v0.5.0.iso -boot d \
     -drive file=disk.img,format=raw,if=ide
 ```
 
@@ -187,8 +252,10 @@ qemu-system-i386 -cdrom build/ritos.iso -boot d \
 You can run the bootable ISO using the QEMU emulator:
 
 ```bash
-qemu-system-i386 -cdrom build/ritos.iso
+qemu-system-i386 -cdrom build/ritos-v0.5.0.iso -m 256 -serial stdio
 ```
+
+or simply `make run`.
 
 ### Emulation Controls & Keyboard Shortcuts
 

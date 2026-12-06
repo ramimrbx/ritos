@@ -1,4 +1,5 @@
 #include <ritos/window.hpp>
+#include <rit/user_profile.h>
 #include <rit/system.hpp>
 #include <rit/rbx_module.h>
 
@@ -114,7 +115,7 @@ private:
 				char full_path[64];
 				int fp_len = 0;
 				if (args[0] != '/') {
-					const char* sys_path = "/users/ramim/documents/";
+					const char* sys_path = RITOS_HOME_DOCUMENTS;
 					while (sys_path[fp_len]) { full_path[fp_len] = sys_path[fp_len]; fp_len++; }
 				}
 				int al = 0;
@@ -162,7 +163,7 @@ private:
 				char full_path[64];
 				int fp_len = 0;
 				if (filename[0] != '/') {
-					const char* sys_path = "/users/ramim/documents/";
+					const char* sys_path = RITOS_HOME_DOCUMENTS;
 					while (sys_path[fp_len]) { full_path[fp_len] = sys_path[fp_len]; fp_len++; }
 				}
 				int al = 0;
@@ -182,7 +183,7 @@ private:
 				char full_path[64];
 				int fp_len = 0;
 				if (args[0] != '/') {
-					const char* sys_path = "/users/ramim/documents/";
+					const char* sys_path = RITOS_HOME_DOCUMENTS;
 					while (sys_path[fp_len]) { full_path[fp_len] = sys_path[fp_len]; fp_len++; }
 				}
 				int al = 0;
@@ -279,7 +280,7 @@ private:
 				char full_path[64];
 				int fp_len = 0;
 				if (args[0] != '/') {
-					const char* sys_path = "/users/ramim/documents/";
+					const char* sys_path = RITOS_HOME_DOCUMENTS;
 					while (sys_path[fp_len]) { full_path[fp_len] = sys_path[fp_len]; fp_len++; }
 				}
 				int al = 0;
@@ -297,9 +298,9 @@ private:
 		} else if (str_equals(clean_cmd, "wallpaper")) {
 			char wp_pattern = 'G';
 			char wp_color = 'B';
-			if (g_api->vfs_exists("/users/ramim/configuration/appearance.txt")) {
+			if (g_api->vfs_exists(RITOS_APPEARANCE_FILE)) {
 				int cfg_len = 0;
-				const char* old_cfg = g_api->vfs_read_file("/users/ramim/configuration/appearance.txt", &cfg_len);
+				const char* old_cfg = g_api->vfs_read_file(RITOS_APPEARANCE_FILE, &cfg_len);
 				if (old_cfg && cfg_len >= 2) {
 					wp_pattern = old_cfg[0];
 					wp_color = old_cfg[1];
@@ -323,7 +324,7 @@ private:
 				add_line("  brick network");
 			} else {
 				char new_cfg[3] = { wp_pattern, wp_color, '\0' };
-				g_api->vfs_write_file("/users/ramim/configuration/appearance.txt", new_cfg, 2);
+				g_api->vfs_write_file(RITOS_APPEARANCE_FILE, new_cfg, 2);
 				add_line("Wallpaper updated.");
 			}
 		} else if (str_equals(clean_cmd, "sysinfo")) {
@@ -378,9 +379,9 @@ private:
 		} else if (str_equals(clean_cmd, "theme")) {
 			char pattern = 'G';
 			char color_char = 'B';
-			if (g_api->vfs_exists("/users/ramim/configuration/appearance.txt")) {
+			if (g_api->vfs_exists(RITOS_APPEARANCE_FILE)) {
 				int cfg_len = 0;
-				const char* old_cfg = g_api->vfs_read_file("/users/ramim/configuration/appearance.txt", &cfg_len);
+				const char* old_cfg = g_api->vfs_read_file(RITOS_APPEARANCE_FILE, &cfg_len);
 				if (old_cfg && cfg_len >= 2) {
 					pattern = old_cfg[0];
 					color_char = old_cfg[1];
@@ -393,14 +394,14 @@ private:
 			else add_line("Unknown theme. Use blue|dark|green|red");
 
 			char new_cfg[3] = { pattern, color_char, '\0' };
-			g_api->vfs_write_file("/users/ramim/configuration/appearance.txt", new_cfg, 2);
+			g_api->vfs_write_file(RITOS_APPEARANCE_FILE, new_cfg, 2);
 			add_line("Theme updated.");
 		} else if (str_equals(clean_cmd, "bg")) {
 			char pattern = 'G';
 			char color_char = 'B';
-			if (g_api->vfs_exists("/users/ramim/configuration/appearance.txt")) {
+			if (g_api->vfs_exists(RITOS_APPEARANCE_FILE)) {
 				int cfg_len = 0;
-				const char* old_cfg = g_api->vfs_read_file("/users/ramim/configuration/appearance.txt", &cfg_len);
+				const char* old_cfg = g_api->vfs_read_file(RITOS_APPEARANCE_FILE, &cfg_len);
 				if (old_cfg && cfg_len >= 2) {
 					pattern = old_cfg[0];
 					color_char = old_cfg[1];
@@ -418,7 +419,7 @@ private:
 			else add_line("Unknown bg. Use picture|grid|solid|stars|checker|rain|wave|brick|network");
 
 			char new_cfg[3] = { pattern, color_char, '\0' };
-			g_api->vfs_write_file("/users/ramim/configuration/appearance.txt", new_cfg, 2);
+			g_api->vfs_write_file(RITOS_APPEARANCE_FILE, new_cfg, 2);
 			add_line("Background updated.");
 		} else if (str_equals(clean_cmd, "reboot")) {
 			g_api->reboot();

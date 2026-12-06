@@ -6,7 +6,7 @@
 #   TARGET_LDEMU     - ld emulation (-m) for the target
 #   LINKER_SCRIPT    - kernel linker script
 #   ARCH_C_SOURCES   - architecture-specific drivers compiled into the kernel
-#   ARCH_OBJS        - extra objects (boot/startup code)
+#   ARCH_OBJS        - extra objects (boot/startup code, assembly entry points)
 #   IMAGE            - the bootable image target, with its packaging recipe
 #   QEMU             - emulator command used by `make run`
 
@@ -21,8 +21,9 @@ TARGET_LDEMU   = elf_i386
 
 ARCH_DIR       = architecture/x86
 LINKER_SCRIPT  = $(ARCH_DIR)/boot/linker.ld
-ARCH_C_SOURCES = $(wildcard $(ARCH_DIR)/drivers/*.c)
-ARCH_OBJS      = $(BUILD)/$(ARCH_DIR)/boot/boot.o
+ARCH_C_SOURCES = $(wildcard $(ARCH_DIR)/drivers/*.c $(ARCH_DIR)/cpu/*.c)
+ARCH_OBJS      = $(BUILD)/$(ARCH_DIR)/boot/boot.o \
+                 $(patsubst %.s,$(BUILD)/%.o,$(wildcard $(ARCH_DIR)/cpu/*.s))
 
 QEMU = qemu-system-i386 -cdrom
 

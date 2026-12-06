@@ -1,4 +1,5 @@
 #include <ritos/window.hpp>
+#include <rit/user_profile.h>
 #include <ritos/fluent.hpp>
 #include <rit/system.hpp>
 #include <rit/virtual_filesystem.hpp>
@@ -85,9 +86,9 @@ struct Entry {
 struct SideItem { const char* label; const char* path; };
 static const SideItem k_side[7] = {
 	{ "Home",      "/" },
-	{ "Desktop",   "/users/ramim/desktop/" },
-	{ "Documents", "/users/ramim/documents/" },
-	{ "Launcher",  "/users/ramim/launcher/" },
+	{ "Desktop",   RITOS_HOME_DESKTOP },
+	{ "Documents", RITOS_HOME_DOCUMENTS },
+	{ "Launcher",  RITOS_HOME_LAUNCHER },
 	{ "System",    "/system/" },
 	{ "This PC",   "/volumes/" },
 	{ "Temporary", "/temporary/" },

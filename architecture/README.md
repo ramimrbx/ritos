@@ -13,6 +13,11 @@ arch/<name>/
                      packages the bootable image (ISO, SD-card image, ...).
   boot/              Startup code that runs before kmain: entry assembly,
                      linker script, bootloader config.
+  cpu/               Processor support: interrupt tables and entry code,
+                     interrupt controller and timer, paging, thread
+                     switching, system gate stubs. Implements
+                     kernel/include/kernel/interrupts.h, virtual_memory.h
+                     and arch_thread.h.
   drivers/           Implementations of the driver interfaces declared in
                      kernel/include/kernel/ (keyboard, mouse, terminal,
                      power, ...) using this machine's hardware.

@@ -1,6 +1,17 @@
 #include <kernel/mouse.h>
 #include <kernel/input_output.h>
 #include <kernel/framebuffer.h>
+#include <kernel/interrupts.h>
+#include <kernel/scheduler.h>
+
+/*
+ * PS/2 mouse on the controller's auxiliary port.
+ *
+ * IRQ 12 assembles the 3-byte packets and records pointer events in a
+ * queue. Plain movement merges into the newest queued event; a change of
+ * buttons always gets its own entry, so a quick click can never be lost
+ * between two polls.
+ */
 
 static void mouse_wait(uint8_t type) {
 	uint32_t timeout = 100000;
@@ -27,11 +38,76 @@ static uint8_t mouse_read(void) {
 	return inb(0x60);
 }
 
+#define QUEUE_SIZE 32
+
+typedef struct { int x, y; uint8_t buttons; } pointer_event_t;
+
+static volatile pointer_event_t g_queue[QUEUE_SIZE];
+static volatile uint32_t g_head = 0, g_tail = 0;
+
 static int g_mouse_pixel_x = 512;
 static int g_mouse_pixel_y = 384;
 static uint8_t g_mouse_buttons = 0;
+static int g_initialized = 0;
+
+static uint8_t mouse_cycle = 0;
+static int8_t mouse_bytes[3];
+
+static void record_event(void) {
+	uint32_t newest = (g_head + QUEUE_SIZE - 1) % QUEUE_SIZE;
+	if (g_head != g_tail && g_queue[newest].buttons == g_mouse_buttons) {
+		g_queue[newest].x = g_mouse_pixel_x;          /* merge movement */
+		g_queue[newest].y = g_mouse_pixel_y;
+		return;
+	}
+	uint32_t next = (g_head + 1) % QUEUE_SIZE;
+	if (next == g_tail) g_tail = (g_tail + 1) % QUEUE_SIZE;  /* drop oldest */
+	g_queue[g_head].x = g_mouse_pixel_x;
+	g_queue[g_head].y = g_mouse_pixel_y;
+	g_queue[g_head].buttons = g_mouse_buttons;
+	g_head = next;
+}
+
+static void handle_byte(uint8_t data) {
+	/* Alignment check: byte 0 of a packet always has bit 3 set */
+	if (mouse_cycle == 0 && (data & 8) == 0) return;
+
+	mouse_bytes[mouse_cycle++] = (int8_t)data;
+	if (mouse_cycle < 3) return;
+	mouse_cycle = 0;
+
+	uint8_t flags = (uint8_t)mouse_bytes[0];
+	if (flags & 0xC0) return;                      /* overflow: discard */
+
+	int x_delta = (uint8_t)mouse_bytes[1];
+	int y_delta = (uint8_t)mouse_bytes[2];
+	if (flags & 0x10) x_delta |= ~0xFF;            /* sign extension */
+	if (flags & 0x20) y_delta |= ~0xFF;
+
+	g_mouse_buttons = flags & 7;
+	g_mouse_pixel_x += x_delta;
+	g_mouse_pixel_y -= y_delta;
+
+	/* Clamp within the actual screen (VGA text fallback: 1024x768) */
+	int max_x = fb_is_available() ? fb_get_width()  : 1024;
+	int max_y = fb_is_available() ? fb_get_height() : 768;
+	if (g_mouse_pixel_x < 0) g_mouse_pixel_x = 0;
+	if (g_mouse_pixel_x >= max_x) g_mouse_pixel_x = max_x - 1;
+	if (g_mouse_pixel_y < 0) g_mouse_pixel_y = 0;
+	if (g_mouse_pixel_y >= max_y) g_mouse_pixel_y = max_y - 1;
+
+	record_event();
+}
+
+static void mouse_irq(void) {
+	while ((inb(0x64) & 0x21) == 0x21) {
+		handle_byte(inb(0x60));
+	}
+	scheduler_notify_input();
+}
 
 void mouse_init(void) {
+	if (g_initialized) return;
 	uint8_t status;
 
 	/* Start centred on whatever screen we actually got */
@@ -40,16 +116,19 @@ void mouse_init(void) {
 		g_mouse_pixel_y = fb_get_height() / 2;
 	}
 
+	int flag = irq_save();
+
 	// 1. Enable auxiliary mouse device
 	mouse_wait(1);
 	outb(0x64, 0xA8);
 
-	// 2. Enable mouse interrupts in controller configuration
+	// 2. Enable keyboard and mouse interrupts in the controller configuration
 	mouse_wait(1);
 	outb(0x64, 0x20);
 	mouse_wait(0);
-	status = inb(0x60) | 2; // Enable IRQ12 mouse interrupt
-	
+	status = inb(0x60) | 3;     /* bit 0: IRQ1, bit 1: IRQ12 */
+	status &= ~0x20;            /* make sure the mouse clock is on */
+
 	mouse_wait(1);
 	outb(0x64, 0x60);
 	mouse_wait(1);
@@ -62,67 +141,36 @@ void mouse_init(void) {
 	// 4. Enable data reporting
 	mouse_write(0xF4);
 	mouse_read(); // ACK
+
+	g_initialized = 1;
+	irq_install(12, mouse_irq);
+	irq_restore(flag);
 }
 
-static uint8_t mouse_cycle = 0;
-static int8_t mouse_bytes[3];
+void mouse_discard_pending(void) {
+	int flag = irq_save();
+	g_tail = g_head;
+	irq_restore(flag);
+}
 
 bool mouse_poll(MouseState* state) {
-	uint8_t status = inb(0x64);
-	
-	// Check if data is available and comes from auxiliary device (bit 0 & bit 5)
-	if ((status & 1) == 0 || (status & 0x20) == 0) {
-		return false;
+	int flag = irq_save();
+	if (!g_initialized) {
+		/* Interrupts not set up yet: read the controller directly */
+		uint8_t status = inb(0x64);
+		if ((status & 0x21) == 0x21) handle_byte(inb(0x60));
 	}
-
-	uint8_t data = inb(0x60);
-
-	// Alignment check: byte 0 of packet (mouse_cycle == 0) must have bit 3 set to 1
-	if (mouse_cycle == 0) {
-		if ((data & 8) == 0) {
-			return false; // Discard out of sync byte
-		}
+	bool got = false;
+	if (g_tail != g_head) {
+		pointer_event_t e = g_queue[g_tail];
+		g_tail = (g_tail + 1) % QUEUE_SIZE;
+		state->x       = e.x / 8;       /* character cells (8x16) */
+		state->y       = e.y / 16;
+		state->pixel_x = e.x;
+		state->pixel_y = e.y;
+		state->buttons = e.buttons;
+		got = true;
 	}
-
-	mouse_bytes[mouse_cycle++] = (int8_t)data;
-
-	if (mouse_cycle == 3) {
-		mouse_cycle = 0;
-
-		g_mouse_buttons = mouse_bytes[0] & 7;
-
-		int x_delta = mouse_bytes[1];
-		int y_delta = mouse_bytes[2];
-
-		// Sign extension
-		if (mouse_bytes[0] & 0x10) {
-			x_delta |= ~0xFF;
-		}
-		if (mouse_bytes[0] & 0x20) {
-			y_delta |= ~0xFF;
-		}
-
-		// Update coordinates in pixel space for smooth sub-character tracking
-		// Standard mouse deltas are added directly
-		g_mouse_pixel_x += x_delta;
-		g_mouse_pixel_y -= y_delta;
-
-		/* Clamp within the actual screen (VGA text fallback: 1024x768) */
-		int max_x = fb_is_available() ? fb_get_width()  : 1024;
-		int max_y = fb_is_available() ? fb_get_height() : 768;
-		if (g_mouse_pixel_x < 0) g_mouse_pixel_x = 0;
-		if (g_mouse_pixel_x >= max_x) g_mouse_pixel_x = max_x - 1;
-		if (g_mouse_pixel_y < 0) g_mouse_pixel_y = 0;
-		if (g_mouse_pixel_y >= max_y) g_mouse_pixel_y = max_y - 1;
-
-		// Scale down to character cells (each cell is 8x16 pixels)
-		state->x = g_mouse_pixel_x / 8;
-		state->y = g_mouse_pixel_y / 16;
-		state->pixel_x = g_mouse_pixel_x;
-		state->pixel_y = g_mouse_pixel_y;
-		state->buttons = g_mouse_buttons;
-		return true;
-	}
-
-	return false;
+	irq_restore(flag);
+	return got;
 }

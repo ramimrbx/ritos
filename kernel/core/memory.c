@@ -10,7 +10,7 @@ extern uint8_t end[];
  * memory is reused by later allocations.
  */
 
-#define HEAP_MAX    0x4000000  /* 64MB limit */
+#define HEAP_DEFAULT_LIMIT 0x4000000  /* 64MB until the RAM size is known */
 #define MAGIC_USED  0xA110C8ED
 #define MAGIC_FREE  0xF7EEB10C
 #define MIN_SPLIT   32         /* don't split off slivers smaller than this */
@@ -27,6 +27,7 @@ static uint8_t* heap_brk   = NULL;   /* first byte past the last block */
 static block_t* heap_head  = NULL;
 static block_t* heap_tail  = NULL;
 static size_t   used_bytes = 0;
+static size_t   heap_limit = HEAP_DEFAULT_LIMIT;
 
 void heap_init(void) {
 	// Idempotent: a second call must not reset the heap,
@@ -72,7 +73,7 @@ void* kmalloc(size_t size) {
 
 	/* No fit: extend the heap with a new block */
 	if ((uintptr_t)(heap_brk + sizeof(block_t) + size) >
-	    (uintptr_t)(heap_start + HEAP_MAX)) {
+	    (uintptr_t)(heap_start + heap_limit)) {
 		return NULL; /* Out of memory */
 	}
 	block_t* nb = (block_t*)heap_brk;
@@ -111,6 +112,26 @@ void kfree(void* ptr) {
 		if (b->next) b->next->prev = p; else heap_tail = p;
 		b->magic = 0;
 	}
+}
+
+/* The kernel heap owns [heap_start, heap_start + limit). Memory above it
+ * goes to the page-frame allocator, so the limit is fixed once at boot,
+ * before any frame is handed out. It never shrinks below what is used. */
+void heap_set_limit(size_t bytes) {
+	if (heap_start == NULL) heap_init();
+	size_t in_use = (size_t)(heap_brk - heap_start);
+	if (bytes < in_use) bytes = in_use;
+	heap_limit = (bytes + 4095) & ~(size_t)4095;
+}
+
+uintptr_t heap_region_end(void) {
+	if (heap_start == NULL) heap_init();
+	return (uintptr_t)heap_start + heap_limit;
+}
+
+uintptr_t heap_region_start(void) {
+	if (heap_start == NULL) heap_init();
+	return (uintptr_t)heap_start;
 }
 
 size_t get_heap_usage(void) {
