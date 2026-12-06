@@ -47,9 +47,16 @@ static int g_count = 0;
 static char* g_names;                /* MAX_FILES x NAME_SIZE */
 static int   g_delete_dialog = -1;
 
+/* Extension check, ignoring case (disk files are often upper case) */
 static int ends_with(const char* s, const char* tail) {
 	size_t a = strlen(s), b = strlen(tail);
-	return a >= b && !strcmp(s + a - b, tail);
+	if (a < b) return 0;
+	for (size_t i = 0; i < b; i++) {
+		char c = s[a - b + i];
+		if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+		if (c != tail[i]) return 0;
+	}
+	return 1;
 }
 
 static int icon_for(const entry_t* e) {

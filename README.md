@@ -1,8 +1,23 @@
-# RitOS - Modern C++ Operating System
+# RitOS
 
-RitOS is a custom x86 32-bit freestanding operating system with its own kernel and a C++ graphical desktop drawn on a linear framebuffer (up to 1920x1080, 32-bit colour, antialiased Instrument Sans text). VGA text mode (80x25) remains only as a fallback when no framebuffer is available.
+RitOS is an operating system with its own kernel (x86, 32-bit today) and a
+modern graphical desktop: a 1920x1080 compositor with shadows and
+animations, Inter and JetBrains Mono text (and Bengali), vector wallpapers,
+and a system UI toolkit that draws every application in the same style.
 
-The kernel runs interrupt-driven, with paging and preemptive multitasking. The desktop and every app are standalone `.rbx` programs, each in its own user-mode process (ring 3) with its own window; a kernel compositor puts the windows on screen. A crashing app closes only its own window, and a crashing desktop is restarted while the apps keep running. It features a Virtual File System, File Explorer with CRUD actions, a Text Editor, a Calculator, Clock, Calendar, System Monitor, Terminal and Image Viewer.
+Programs are `.rbx` files. Each one runs in its own protected address space
+(ring 3) and reaches windows, files, time and other programs **only through
+the RitOS API**: it never sees kernel memory, the screen or the devices. A
+crashing app closes only its own window; a crashing desktop is restarted
+while the apps keep running.
+
+Built in: File Manager, Text Editor, Calculator, Clock (with stopwatch and
+timer), Calendar, System Monitor (with End task), Settings (wallpapers),
+Terminal and Image Viewer — all ordinary SDK programs.
+
+**Writing apps:** see [`sdk/README.md`](sdk/README.md) and
+[`documentation/sdk/`](documentation/sdk/getting-started.md). Build with the
+SDK, copy the `.rbx` into RitOS, run it — the OS needs no changes.
 
 ---
 
@@ -78,7 +93,7 @@ architecture/   One subdirectory per CPU/platform port (see architecture/README.
     architecture.mk  toolchain, target flags, image packaging for this port
     boot/            multiboot entry (boot.s), GRUB config, linker script
     cpu/             GDT/TSS/IDT, interrupt entry, PIC + PIT, paging,
-                     thread switching, system gate stubs
+                     thread switching
     drivers/         PS/2 keyboard & mouse (interrupt driven), serial log,
                      VGA terminal, power, ATA disk, Bochs display
     include/         architecture-provided <kernel/...> headers (input_output.h,
@@ -92,8 +107,8 @@ kernel/         The portable kernel
   include/        public kernel headers - the interfaces each port implements
 userspace/      Everything that runs above the kernel (fully portable)
   interface/      the kernel<->user API surface (<ritos/interface.hpp>)
-  runtime/        app startup glue: application_shim, runtime_support,
-                  system_startup
+  runtime/        system_startup (starts the desktop), runtime_support,
+                  application_shim (for the desktop's C++ modules)
   libraries/
     rit/            core userland library: string, object, virtual
                     filesystem, system (<rit/...>)
@@ -101,13 +116,15 @@ userspace/      Everything that runs above the kernel (fully portable)
     compositor/     experimental compositor stack (not yet built)
   shell/          components that ARE the desktop: desktop, taskbar,
                   start_menu, status_bars
-  applications/   ordinary launchable apps: calculator, terminal,
-                  text_editor, file_manager, system_monitor, ...
+  applications/   the system apps (SDK programs, one main.c each):
+                  calculator, terminal, text_editor, file_manager, ...
+sdk/            The RitOS SDK: <ritos.h>, the program runtime, the .rbx
+                packer, examples, build system for your own apps
 assets/         Graphics and fonts
   sources/        real sources (svg)
   generated/      headers and icon blobs generated from them
-tools/          Host-side build tools: embed_filesystem, elf_to_rbx,
-                generators
+tools/          Host-side build tools: embed_filesystem and asset
+                generators (fonts, icons, wallpapers, pictures)
 hive            Build orchestration tool (hive build -iso, hive toolsync)
 documentation/  Project documentation
 build/          All build output (gitignored)
@@ -124,7 +141,7 @@ Every program the OS runs (the desktop shell itself included) is an `.rbx`
 file: a self-describing 64-byte header (magic `RBX2`, format version, target
 CPU architecture, entry type, load address, entry point, code/bss sizes, a
 checksum, and the program name) followed by the raw program image. The format
-is defined once in `userspace/libraries/rit/include/rit/rbx_format.h`, shared by the
+is defined once in `sdk/include/rbx_format.h`, shared by the
 in-OS loader and the build tools, and the loader validates every field before
 executing anything — corrupt, truncated, or wrong-architecture binaries are
 refused.
@@ -135,12 +152,15 @@ refused.
 *   **Terminal** — `run <name>` or `run /system/executables/<name>.rbx`.
 *   **Desktop / Start Menu** — icons launch the corresponding `.rbx`.
 
-At build time, `tools/elf_to_rbx.cpp` packages the linker's intermediate ELF
+At build time, `sdk/tools/elf_to_rbx.cpp` packages the linker's intermediate ELF
 output into RBX; the OS itself never sees or understands ELF.
 
-Each `.rbx` also carries its own 32×32 icon (embedded by the build from
-`assets/sources/icons/*.svg`), so launchers read an app's icon from the
-executable itself — nothing is hardcoded in the desktop.
+Each `.rbx` also carries its own 64×64 icon (embedded by the build from
+`assets/sources/icons/*.svg`, or `icon.png` in an SDK app), so launchers read
+an app's icon from the executable itself — nothing is hardcoded in the
+desktop. Programs placed in `/apps` appear in the start menu on their own.
+The full format is documented in
+[`documentation/sdk/rbx-format.md`](documentation/sdk/rbx-format.md).
 
 ### Shortcuts (`.stct`)
 
@@ -162,8 +182,9 @@ RitOS organizes its own filesystem by who owns the data and when it changes:
 ```
 /system/         the OS itself: shell components and executables (.rbx),
                  manifest.txt
+/apps/           installed programs (listed in the start menu)
 /users/<user>/   the user's world: desktop/ and launcher/ shortcuts,
-                 documents/, configuration/
+                 documents/, pictures/, configuration/
 /volumes/        mounted real storage (see below)
 /temporary/      scratch space
 ```
@@ -194,15 +215,14 @@ diagnostics go to the serial port (`make run` prints them to the terminal).
 * **Page-frame allocator** - every other usable 4 KiB frame from the
   bootloader's memory map (multiboot 1 and 2).
 * **Paging** - the first 1 GiB of physical memory is mapped 1:1 for the
-  kernel. Programs may read it but never write it, and page 0 is not
-  accessible to programs at all. Each process gets its own user half:
+  kernel, supervisor-only: programs can neither read nor write it. Window
+  surfaces and device memory are kernel-only too. Each process gets its own
+  user half:
 
 ```
 0x40000000  program images (.rbx load addresses)
-0x80000000  process heap, grown on demand
-0xA0000000  window surfaces (16 MiB slot per window)
-0xBFE00000  stack (1 MiB)
-0xBFF00000  per-process runtime page
+0x80000000  process heap (up to 768 MiB), grown on demand
+0xBFE00000  stack (1 MiB, grows on demand)
 ```
 
 ### Processes and scheduling
@@ -214,20 +234,35 @@ sleep until an event arrives, and the CPU halts when nothing is ready to
 run.
 
 ### The system gate
-Programs still use the familiar `RitOS_API` table. Inside a process that
-table is the *gate table*: each slot is a small stub that traps into the
-kernel (`int 0x80`) with its slot number. The kernel checks every pointer it
-is asked to write through before calling the real function, and memory
-allocation and the launch handler are served inside the process itself.
-API version 2 adds `uptime_ms`, `sleep_ms`, `wait_for_input`,
-`memory_total`, `memory_free`, `cpu_load_permille` and `process_count`; new
-entries are only ever appended, so older programs keep working.
+Programs reach the kernel only with `int 0x80`. Every program carries the
+SDK runtime (`sdk/runtime`), which builds the program's `RitOS_API` table:
+each slot is a 16-byte stub that traps into the kernel with its slot number
+and a pointer to its arguments. The kernel checks every pointer it is given
+– memory it writes into must be writable program memory, memory it reads
+must belong to the program – so no call can reach kernel memory or another
+program. File contents are copied into the program (`vfs_read`), never
+handed out as kernel pointers, and the heap (`malloc`) lives in the
+program. New API entries are only ever appended, so older programs keep
+working. Version 4 adds the UI toolkit, copied file access, process
+management, wallpapers and program arguments.
+
+### The UI toolkit
+Like `win32k` on Windows, the window system includes a toolkit: a program
+asks for a window and controls (labels, buttons, text boxes and areas,
+lists with icons, progress bars, toggles, pictures, canvases, cards,
+menus, message boxes) and the kernel draws them, follows the mouse and the
+keyboard, blinks the cursor, scrolls, lays controls out again when the
+window is resized, and sends the program events such as "button clicked".
+Title bars are drawn by the system for every application window. Programs
+that need their own graphics draw into a canvas control.
+See [`documentation/sdk/ui-toolkit.md`](documentation/sdk/ui-toolkit.md).
 
 ### Windows and the compositor
-Every program draws into its own window *surface*, a block of pixels mapped
-into its address space. Drawing calls (`fb_fill_rect`, `fb_draw_text`, ...)
-go to the surface chosen with `window_begin_paint`; programs never touch the
-screen. The compositor (a kernel thread) stacks the surfaces in layers -
+Every window has a *surface*, a block of pixels in kernel memory. The
+toolkit paints application windows; the desktop shell sends drawing
+requests (`fb_fill_rect`, `fb_draw_text`, ...) that the kernel carries out
+on the surface chosen with `window_begin_paint`. No program touches a
+surface or the screen. The compositor (a kernel thread) stacks the surfaces in layers -
 background, applications, taskbar, menus - with soft shadows and
 transparency, draws the pointer, and turns keyboard and mouse input into
 events for the program under the pointer or in focus. Window dragging,
@@ -270,11 +305,39 @@ and `exit_program`.
   (`taskbar.rbx`, `start_menu.rbx`) the desktop loads into itself.
 * **Apps** (`/system/executables/*.rbx`) - Calculator, Calendar, Clock,
   File Manager, Image Viewer, Settings, System Monitor, Terminal, Text
-  Editor. Each app is written as a window module and linked with
-  `userspace/runtime/application_host.cpp`, which makes it a standalone
-  program: it opens the window, runs the event loop and handles the title
-  bar (drag, double-click to maximize, minimize, maximize, close).
-  Starting an app that is already open brings its window to the front.
+  Editor. Each is an ordinary SDK program (`userspace/applications/*/main.c`)
+  built on the UI toolkit. Starting an app that is already open brings its
+  window to the front; File Manager opens text files in Text Editor and
+  pictures in Image Viewer by passing them as the program's argument.
+* **Examples** (`/apps`) - `hello` and `sketch` from `sdk/examples`.
+
+---
+
+## 🧩 Writing programs (SDK)
+
+```sh
+make -C sdk APP=examples/hello        # -> sdk/examples/hello/build/hello.rbx
+make -C sdk APP=~/myapp TITLE="My App"
+```
+
+```c
+#include <ritos.h>
+
+int main(void) {
+    int win = ui_window("Hello", 360, 140, 0);
+    int ok = ui_button(win, 24, 80, 120, 32, "Close");
+    ui_label(win, 24, 24, 312, 24, "Hello from RitOS!");
+    ritos_event e;
+    while (ui_wait(&e, 0))
+        if (e.type == RITOS_EVENT_CLOSE || (e.type == UI_EVENT_CLICK && e.x == ok)) break;
+    return 0;
+}
+```
+
+* [Getting started](documentation/sdk/getting-started.md)
+* [UI toolkit](documentation/sdk/ui-toolkit.md)
+* [API reference](documentation/sdk/api-reference.md)
+* [RBX format](documentation/sdk/rbx-format.md)
 
 ---
 
@@ -291,7 +354,7 @@ read and write files on FAT16/FAT32 volumes. In the Terminal:
 
 Attach a disk in QEMU with:
 ```bash
-qemu-system-i386 -cdrom build/ritos-v0.7.0.iso -boot d \
+qemu-system-i386 -cdrom build/ritos-v0.8.0.iso -boot d \
     -drive file=disk.img,format=raw,if=ide
 ```
 
@@ -302,7 +365,7 @@ qemu-system-i386 -cdrom build/ritos-v0.7.0.iso -boot d \
 You can run the bootable ISO using the QEMU emulator:
 
 ```bash
-qemu-system-i386 -cdrom build/ritos-v0.7.0.iso -m 256 -serial stdio
+qemu-system-i386 -cdrom build/ritos-v0.8.0.iso -m 256 -serial stdio
 ```
 
 or simply `make run`.
@@ -312,5 +375,6 @@ or simply `make run`.
 Once the system boots, you will see a GRUB bootloader menu. Press **Enter** to boot RitOS. After the boot sequence loads, the C++ GUI desktop will launch:
 
 *   **Mouse Interaction**: Click a desktop icon to start an application. Drag a title bar to move its window, double-click it to maximize. The title bar buttons minimize, maximize/restore and close. Taskbar buttons bring a window to the front or minimize it.
-*   **Switching Windows**: The Tab key brings the next window to the front.
+*   **Keyboard**: inside an app, Tab moves between controls; on the desktop, Tab brings the next window to the front.
+*   **Right-click**: on the desktop, a title bar, a taskbar button or a file in File Manager for a menu.
 *   **Start Menu**: Click `☼ Start` in the bottom-left corner of the taskbar to toggle the popup Start Menu. Click `Shut Down` inside the menu to exit.

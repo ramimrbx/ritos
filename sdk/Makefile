@@ -1,7 +1,7 @@
 # RitOS SDK: builds one program into a .rbx file.
 #
 #   make -C sdk APP=examples/hello            -> examples/hello/build/hello.rbx
-#   make -C sdk APP=/path/to/myapp NAME=MyApp
+#   make -C sdk APP=/path/to/myapp TITLE="My App"   -> /path/to/myapp/build/myapp.rbx
 #
 # APP is a folder with the program's .c / .cpp files and, optionally, an
 # icon.png (any size, square works best). Copy the .rbx into RitOS (for
@@ -11,6 +11,8 @@ SDK  := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 APP  ?= examples/hello
 APPD := $(abspath $(APP))
 NAME ?= $(notdir $(APPD))
+# Name shown in the start menu and task list (up to 19 characters)
+TITLE ?= $(NAME)
 OUT  := $(APPD)/build
 
 CC  ?= gcc
@@ -66,7 +68,7 @@ $(OUT)/icon.argb: $(ICON)
 	python3 $(SDK)/tools/png_to_icon.py $< $@
 
 $(OUT)/$(NAME).rbx: $(OUT)/$(NAME).elf $(PACK) $(if $(ICON),$(OUT)/icon.argb)
-	$(PACK) --type=program --name="$(NAME)" $(if $(ICON),--icon=$(OUT)/icon.argb) $< $@
+	$(PACK) --type=program --name="$(TITLE)" $(if $(ICON),--icon=$(OUT)/icon.argb) $< $@
 
 clean:
 	rm -rf $(OUT)

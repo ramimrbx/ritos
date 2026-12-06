@@ -37,7 +37,7 @@ case "$COMMAND" in
         make -j"$JOBS"
 
         # Dynamically extract version from codebase
-        VERSION=$(grep -o 'Version [0-9.]*' userspace/libraries/graphical_interface/source/application_windows.cpp | head -n 1 | cut -d' ' -f2)
+        VERSION=$(cat VERSION 2>/dev/null)
         if [ -z "$VERSION" ]; then
             VERSION="unknown"
         fi

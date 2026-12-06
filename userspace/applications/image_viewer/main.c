@@ -26,10 +26,18 @@ static int g_folder_count = 0, g_folder_at = -1;
 static uint32_t read32(const uint8_t* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
 static uint16_t read16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 
-static int is_picture(const char* name) {
-	size_t l = strlen(name);
-	return (l > 4 && !strcmp(name + l - 4, ".bmp")) || (l > 5 && !strcmp(name + l - 5, ".rimg"));
+static int has_ext(const char* s, const char* ext) {
+	size_t a = strlen(s), b = strlen(ext);
+	if (a < b) return 0;
+	for (size_t i = 0; i < b; i++) {
+		char c = s[a - b + i];
+		if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+		if (c != ext[i]) return 0;
+	}
+	return 1;
 }
+
+static int is_picture(const char* name) { return has_ext(name, ".bmp") || has_ext(name, ".rimg"); }
 
 /* Decodes into a new ARGB buffer; returns 0 if the format is unknown */
 static uint32_t* decode(const uint8_t* data, int length, int* w, int* h, const char** error) {

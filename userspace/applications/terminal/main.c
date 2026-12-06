@@ -29,15 +29,28 @@ static void outf(const char* format, const char* a, const char* b) {
 	out(line);
 }
 
+/* Extension check, ignoring case */
+static int has_ext(const char* s, const char* ext) {
+	size_t a = strlen(s), b = strlen(ext);
+	if (a < b) return 0;
+	for (size_t i = 0; i < b; i++) {
+		char c = s[a - b + i];
+		if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+		if (c != ext[i]) return 0;
+	}
+	return 1;
+}
+
 static void update_prompt(void) {
 	char text[200];
 	size_t home = strlen(HOME) - 1;                /* without the last / */
-	if (!strncmp(g_cwd, HOME, home)) rt_format(text, sizeof(text), "~%s $", g_cwd + home);
+	if (!strcmp(g_cwd, HOME)) rt_copy(text, "~ $", sizeof(text));
+	else if (!strncmp(g_cwd, HOME, home)) rt_format(text, sizeof(text), "~%s $", g_cwd + home);
 	else rt_format(text, sizeof(text), "%s $", g_cwd);
 	ui_set_text(g_win, g_prompt, text);
 	/* The command line starts right after the prompt */
-	int pw = gfx_text_width(text, RITOS_FONT_MONO) + 24;
-	if (pw < 80) pw = 80;
+	int pw = gfx_text_width(text, RITOS_FONT_MONO) + 14;
+	if (pw < 40) pw = 40;
 	int width = ui_get(g_win, g_out, UI_PROP_WIDTH) + 8;
 	ui_set(g_win, g_prompt, UI_PROP_WIDTH, pw);
 	ui_set(g_win, g_in, UI_PROP_X, 8 + pw);
@@ -96,6 +109,9 @@ static void cmd_help(void) {
 	    "  kill <pid>           end a program\n"
 	    "  date, time, uptime   clock\n"
 	    "  mem, sysinfo         memory and system\n"
+	    "  disk                 the attached disk and its file system\n"
+	    "  mount                copy the disk's files into /volumes/disk\n"
+	    "  save <file>          write a file out to the disk\n"
 	    "  echo <text>          print text\n"
 	    "  clear                clear the screen\n"
 	    "  exit                 close the terminal\n");
@@ -250,9 +266,8 @@ static void run_command(char* line) {
 	} else if (!strcmp(line, "open")) {
 		if (!arg) { out("open: what?\n"); return; }
 		resolve(arg, path, sizeof(path));
-		size_t pl = strlen(path);
-		if (pl > 4 && !strcmp(path + pl - 4, ".rbx")) rt_launch(path);
-		else if (pl > 4 && (!strcmp(path + pl - 4, ".bmp") || (pl > 5 && !strcmp(path + pl - 5, ".rimg")))) rt_open_with("Image Viewer", path);
+		if (has_ext(path, ".rbx")) rt_launch(path);
+		else if (has_ext(path, ".bmp") || has_ext(path, ".rimg")) rt_open_with("Image Viewer", path);
 		else if (rt_file_exists(path)) rt_open_with("Text Editor", path);
 		else if (rt_launch(arg) < 0) outf("open: %s not found\n", arg, 0);
 	} else if (!strcmp(line, "ps")) cmd_ps();
@@ -276,6 +291,19 @@ static void run_command(char* line) {
 		out(text);
 	} else if (!strcmp(line, "mem") || !strcmp(line, "free")) cmd_sysinfo(0);
 	else if (!strcmp(line, "sysinfo") || !strcmp(line, "uname") || !strcmp(line, "ver")) cmd_sysinfo(1);
+	else if (!strcmp(line, "disk")) {
+		char info[256];
+		if (ritos->storage_describe(info, sizeof(info)) > 0) { out(info); out("\n"); }
+		else out("disk: no disk found\n");
+	} else if (!strcmp(line, "mount")) {
+		int n = ritos->storage_import();
+		if (n < 0) out("mount: no readable disk\n");
+		else { rt_format(text, sizeof(text), "%d files copied into /volumes/disk\n", n); out(text); }
+	} else if (!strcmp(line, "save")) {
+		if (!arg) { out("save: which file?\n"); return; }
+		resolve(arg, path, sizeof(path));
+		out(ritos->storage_export(path) ? "saved to the disk\n" : "save: could not write it to the disk\n");
+	}
 	else if (!strcmp(line, "exit")) rt_exit(0);
 	else {
 		/* A program by name? */

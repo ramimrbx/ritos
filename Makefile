@@ -87,7 +87,7 @@ EMBED_FILES = $(foreach app,$(APPS),$(call app_vfs_dir,$(app))/$(app).rbx=$(BUIL
 
 # Example programs built with the SDK, installed in /apps (programs there
 # show up in the start menu)
-SDK_EXAMPLES = hello
+SDK_EXAMPLES = hello sketch
 SDK_EXAMPLE_RBX = $(foreach e,$(SDK_EXAMPLES),sdk/examples/$(e)/build/$(e).rbx)
 EMBED_FILES += $(foreach e,$(SDK_EXAMPLES),/apps/$(e).rbx=sdk/examples/$(e)/build/$(e).rbx)
 

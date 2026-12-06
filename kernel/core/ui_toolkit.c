@@ -1841,8 +1841,12 @@ void ui_key(int window, uint32_t key) {
 		return;
 	}
 	if (u->kind == KIND_DIALOG && key == RITOS_KEY_ESCAPE) { dialog_answer(u, -1); return; }
-	if (key == '\t') { move_focus(u); return; }
 	control_t* c = control(u, u->focus);
+	/* Tab moves the focus, except in a text area where it indents */
+	if (key == '\t' && !(c && c->type == UI_TEXTAREA && !(c->style & UI_STYLE_READ_ONLY))) {
+		move_focus(u);
+		return;
+	}
 	if (c && c->enabled && control_key(u, c, key)) return;
 	if (u->kind == KIND_APP) ws_push(u->window, RITOS_EVENT_KEY, 0, 0, 0, key);
 }
