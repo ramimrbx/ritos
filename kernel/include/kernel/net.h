@@ -33,6 +33,8 @@ void net_init(void);
 
 /* Card drivers */
 int e1000_probe(void);
+int pcnet_probe(void);
+int rtl8139_probe(void);
 
 /* ── Program interface (all IPv4 addresses in network byte order) ─────── */
 

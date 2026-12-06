@@ -778,8 +778,8 @@ static void network_thread(void* argument) {
 }
 
 void net_init(void) {
-	e1000_probe();
-	if (!g_dev) {
+	/* The first card found is used */
+	if (!e1000_probe() && !pcnet_probe() && !rtl8139_probe()) {
 		debug_log("net: no supported network card\n");
 		return;
 	}
