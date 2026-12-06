@@ -32,10 +32,10 @@
 #define RBX_TYPE_MODULE  1  /* rbx_module* entry(const RitOS_API*, const Desktop_Interface*) */
 #define RBX_TYPE_PROGRAM 2  /* void entry(const RitOS_API*) - shells/standalone programs */
 
-/* Embedded icon: 32x32 ARGB pixels appended after the program image.
+/* Embedded icon: 64x64 ARGB pixels appended after the program image.
  * Shortcuts (.stct) and launchers read it straight from the .rbx, so an
  * app carries its own icon wherever the file goes. */
-#define RBX_ICON_DIM    32
+#define RBX_ICON_DIM    64
 #define RBX_ICON_BYTES  (RBX_ICON_DIM * RBX_ICON_DIM * 4)
 
 typedef struct rbx_header {

@@ -28,6 +28,8 @@ extern "C" {
 #define RITOS_WINDOW_FOCUSED   0x08u
 #define RITOS_WINDOW_SHADOW    0x10u   /* soft drop shadow, rounded corners */
 #define RITOS_WINDOW_OPAQUE    0x20u   /* no transparent pixels: faster    */
+#define RITOS_WINDOW_RESIZABLE 0x40u   /* edges can be dragged (apps)      */
+#define RITOS_WINDOW_NO_INPUT  0x80u   /* clicks pass through (tooltips)   */
 
 /* Actions for window_set_state */
 #define RITOS_WINDOW_SHOW       1
@@ -70,7 +72,8 @@ typedef struct ritos_window_entry {
 #define RITOS_EVENT_KEY             5   /* key: character                  */
 #define RITOS_EVENT_FOCUS           6
 #define RITOS_EVENT_BLUR            7
-#define RITOS_EVENT_RESIZE          8   /* x, y: new size; key: 1 if maximized */
+#define RITOS_EVENT_RESIZE          8   /* x, y: new size; key: 1 if maximized,
+                                           0 restored or resized by the user */
 #define RITOS_EVENT_CLOSE           9   /* the user asked to close         */
 #define RITOS_EVENT_WINDOWS_CHANGED 10  /* (panels) the window list changed */
 #define RITOS_EVENT_DISMISS         11  /* (popups) clicked elsewhere      */

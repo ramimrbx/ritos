@@ -3,6 +3,7 @@
 #include <kernel/string.h>
 #include <font_8x16.h>
 #include <instrument_font.h>
+#include <bengali_font.h>
 
 extern void* kmalloc(size_t size);
 
@@ -122,12 +123,18 @@ int fb_get_width(void)    { return g_w; }
 int fb_get_height(void)   { return g_h; }
 
 /* ─── Internal back-buffer helpers ──────────────────────────────────── */
+static inline int clipped_out(int x, int y) {
+    return g_clip_on && (x < g_cx0 || x >= g_cx1 || y < g_cy0 || y >= g_cy1);
+}
+
 static inline void bp(int x, int y, uint32_t c) {
+    if (clipped_out(x, y)) return;
     if ((unsigned)x < (unsigned)g_w && (unsigned)y < (unsigned)g_h)
         g_back[y * g_w + x] = c;
 }
 
 static inline void bp_blend(int x, int y, uint32_t c) {
+    if (clipped_out(x, y)) return;
     if ((unsigned)x < (unsigned)g_w && (unsigned)y < (unsigned)g_h) {
         uint32_t* p = &g_back[y * g_w + x];
         *p = fb_blend_pixel(*p, c);
@@ -466,54 +473,183 @@ static const ifont_face_t* font_face(int font) {
     return &g_ifonts[font];
 }
 
+/* ── Unicode text: Latin (Instrument Sans) and Bengali (Noto Sans Bengali)
+ *
+ * Text is UTF-8. Bengali is shaped from tables baked at build time (see
+ * tools/generate_bengali_font.py): the longest prepared sequence wins, a
+ * pre-base vowel sign that follows a conjunct is moved in front of it, and
+ * marks are zero-width glyphs that sit on what came before. */
+
+#define TEXT_MAX_CODEPOINTS 512
+
+static int is_bengali(uint32_t cp) {
+    return (cp >= 0x0980 && cp <= 0x09FF) || cp == 0x0964 || cp == 0x0965;
+}
+
+static int is_prebase_sign(uint32_t cp) {
+    return cp == 0x09BF || cp == 0x09C7 || cp == 0x09C8;
+}
+
+/* Decode UTF-8; malformed bytes become '?' */
+static int utf8_decode(const char* s, uint32_t* out, int max) {
+    const unsigned char* p = (const unsigned char*)s;
+    int n = 0;
+    while (*p && n < max) {
+        uint32_t c = *p;
+        int extra = 0;
+        if (c < 0x80)              { p++; }
+        else if ((c & 0xE0) == 0xC0) { c &= 0x1F; extra = 1; p++; }
+        else if ((c & 0xF0) == 0xE0) { c &= 0x0F; extra = 2; p++; }
+        else if ((c & 0xF8) == 0xF0) { c &= 0x07; extra = 3; p++; }
+        else                       { c = '?'; p++; }
+        for (int k = 0; k < extra; k++) {
+            if ((*p & 0xC0) != 0x80) { c = '?'; break; }
+            c = (c << 6) | (*p & 0x3F);
+            p++;
+        }
+        out[n++] = c;
+    }
+    return n;
+}
+
+static const bfont_face_t* bengali_face(int font) {
+    if (font < 0) font = 0;
+    if (font >= BFONT_FACE_COUNT) font = BFONT_FACE_COUNT - 1;   /* H1 -> H2 */
+    return &g_bfonts[font];
+}
+
+/* Longest prepared sequence at cps[0..n) */
+static const bfont_entry_t* bengali_match(const bfont_face_t* f, const uint32_t* cps, int n) {
+    int lo = 0, hi = f->count;
+    while (lo < hi) {                       /* first entry with cp[0] >= cps[0] */
+        int mid = (lo + hi) / 2;
+        if (f->entries[mid].cp[0] < cps[0]) lo = mid + 1; else hi = mid;
+    }
+    for (int i = lo; i < f->count && f->entries[i].cp[0] == cps[0]; i++) {
+        const bfont_entry_t* e = &f->entries[i];
+        if (e->len > n) continue;
+        int k = 1;
+        while (k < e->len && e->cp[k] == cps[k]) k++;
+        if (k == e->len) return e;
+    }
+    return 0;
+}
+
+static const bfont_entry_t* bengali_single(const bfont_face_t* f, uint32_t cp) {
+    return bengali_match(f, &cp, 1);
+}
+
+typedef struct {
+    int draw;
+    uint32_t argb, alpha;
+    int min_x, max_x, max_y;
+} text_pen_t;
+
+static void blit_coverage(const uint8_t* cov, int gx, int gy, int w, int h,
+                          uint32_t rgb, uint32_t a) {
+    for (int ry = 0; ry < h; ry++) {
+        int py = gy + ry;
+        if (py < 0 || py >= g_h) { cov += w; continue; }
+        uint32_t* row = g_back + py * g_w;
+        for (int rx = 0; rx < w; rx++) {
+            uint8_t cv = cov[rx];
+            if (!cv) continue;
+            int px = gx + rx;
+            if (px < 0 || px >= g_w || clipped_out(px, py)) continue;
+            uint32_t sa = ((uint32_t)cv * a) / 255;
+            if (sa >= 255) row[px] = 0xFF000000u | rgb;
+            else if (sa)   row[px] = fb_blend_pixel(row[px], (sa << 24) | rgb);
+        }
+        cov += w;
+    }
+}
+
+static int put_bengali(const bfont_face_t* f, const bfont_entry_t* e, int pen, int top,
+                       text_pen_t* t) {
+    if (t->draw && e->w && e->h)
+        blit_coverage(f->bitmap + e->off, pen + e->bx, top + e->by, e->w, e->h,
+                      t->argb & 0x00FFFFFF, t->alpha);
+    if (pen + e->bx < t->min_x) t->min_x = pen + e->bx;
+    if (pen + e->bx + e->w > t->max_x) t->max_x = pen + e->bx + e->w;
+    if (top + e->by + e->h > t->max_y) t->max_y = top + e->by + e->h;
+    return e->adv;
+}
+
+static int put_latin(const ifont_face_t* f, uint32_t cp, int pen, int top, text_pen_t* t) {
+    if (cp < IFONT_FIRST || cp > IFONT_LAST) cp = '?';
+    const ifont_glyph_t* g = &f->glyphs[cp - IFONT_FIRST];
+    if (t->draw && g->w && g->h)
+        blit_coverage(f->bitmap + g->off, pen + g->bx, top + g->by, g->w, g->h,
+                      t->argb & 0x00FFFFFF, t->alpha);
+    if (pen + g->adv > t->max_x) t->max_x = pen + g->adv;
+    if (top + f->line_h > t->max_y) t->max_y = top + f->line_h;
+    return g->adv;
+}
+
+/* Lay out (and optionally draw) a string; returns the widest line */
+static int text_layout(const char* s, int x, int y, int font, text_pen_t* t) {
+    static uint32_t cps[TEXT_MAX_CODEPOINTS];
+    const ifont_face_t* lf = font_face(font);
+    const bfont_face_t* bf = bengali_face(font);
+    int n = utf8_decode(s, cps, TEXT_MAX_CODEPOINTS);
+    int pen = x, top = y, widest = 0;
+    t->min_x = t->max_x = x;
+    t->max_y = y;
+
+    for (int i = 0; i < n; ) {
+        uint32_t cp = cps[i];
+        if (cp == '\n') {
+            if (pen - x > widest) widest = pen - x;
+            pen = x; top += lf->line_h; i++;
+            continue;
+        }
+        if (!is_bengali(cp)) {
+            pen += put_latin(lf, cp, pen, top, t);
+            i++;
+            continue;
+        }
+        const bfont_entry_t* e = bengali_match(bf, cps + i, n - i);
+        if (!e) { pen += put_latin(lf, '?', pen, top, t); i++; continue; }
+        int used = e->len;
+        uint32_t next = i + used < n ? cps[i + used] : 0;
+        if (is_prebase_sign(next) || next == 0x09CB || next == 0x09CC) {
+            /* Vowel sign written after a conjunct but shown before it;
+             * ো and ৌ wrap around it (ে ... া / ে ... ৗ) */
+            uint32_t pre = (next == 0x09CB || next == 0x09CC) ? 0x09C7 : next;
+            const bfont_entry_t* pe = bengali_single(bf, pre);
+            if (pe) pen += put_bengali(bf, pe, pen, top, t);
+            pen += put_bengali(bf, e, pen, top, t);
+            uint32_t post = next == 0x09CB ? 0x09BE : next == 0x09CC ? 0x09D7 : 0;
+            if (post) {
+                const bfont_entry_t* qe = bengali_single(bf, post);
+                if (qe) pen += put_bengali(bf, qe, pen, top, t);
+            }
+            used++;
+        } else {
+            pen += put_bengali(bf, e, pen, top, t);
+        }
+        i += used;
+    }
+    if (pen - x > widest) widest = pen - x;
+    return widest;
+}
+
 void fb_draw_text(const char* s, int x, int y, int font, uint32_t argb) {
     if (!g_ready || !s) return;
-    const ifont_face_t* f = font_face(font);
-    uint32_t a = (argb >> 24) ? (argb >> 24) : 255;
-    uint32_t rgb = argb & 0x00FFFFFF;
-    int pen = x, top = y;
-    int min_x = x, max_x = x, max_y = y;
-
-    for (; *s; s++) {
-        unsigned char c = (unsigned char)*s;
-        if (c == '\n') { pen = x; top += f->line_h; continue; }
-        if (c < IFONT_FIRST || c > IFONT_LAST) c = '?';
-        const ifont_glyph_t* g = &f->glyphs[c - IFONT_FIRST];
-        const uint8_t* cov = f->bitmap + g->off;
-        int gx = pen + g->bx, gy = top + g->by;
-        for (int ry = 0; ry < g->h; ry++) {
-            int py = gy + ry;
-            if (py < 0 || py >= g_h) { cov += g->w; continue; }
-            uint32_t* row = g_back + py * g_w;
-            for (int rx = 0; rx < g->w; rx++) {
-                uint8_t cv = cov[rx];
-                if (!cv) continue;
-                int px = gx + rx;
-                if (px < 0 || px >= g_w) continue;
-                uint32_t sa = ((uint32_t)cv * a) / 255;
-                if (sa >= 255) row[px] = 0xFF000000u | rgb;
-                else if (sa)   row[px] = fb_blend_pixel(row[px], (sa << 24) | rgb);
-            }
-            cov += g->w;
-        }
-        pen += g->adv;
-        if (pen > max_x) max_x = pen;
-        if (top + f->line_h > max_y) max_y = top + f->line_h;
-    }
-    mark(min_x - 2, y, max_x - min_x + 4, max_y - y);
+    text_pen_t t;
+    t.draw  = 1;
+    t.argb  = argb;
+    t.alpha = (argb >> 24) ? (argb >> 24) : 255;
+    text_layout(s, x, y, font, &t);
+    mark(t.min_x - 2, y, t.max_x - t.min_x + 4, t.max_y - y + 4);
 }
 
 int fb_text_width(const char* s, int font) {
     if (!s) return 0;
-    const ifont_face_t* f = font_face(font);
-    int line = 0, best = 0;
-    for (; *s; s++) {
-        unsigned char c = (unsigned char)*s;
-        if (c == '\n') { if (line > best) best = line; line = 0; continue; }
-        if (c < IFONT_FIRST || c > IFONT_LAST) c = '?';
-        line += f->glyphs[c - IFONT_FIRST].adv;
-    }
-    return line > best ? line : best;
+    text_pen_t t;
+    t.draw = 0;
+    t.argb = 0; t.alpha = 0;
+    return text_layout(s, 0, 0, font, &t);
 }
 
 int fb_font_height(int font) { return font_face(font)->line_h; }
@@ -805,8 +941,9 @@ void fb_set_clip(int x0, int y0, int x1, int y1) {
 void fb_clear_clip(void) { g_clip_on = 0; }
 
 void fb_compose_surface(const uint32_t* src, int sw, int sh,
-                        int x, int y, int opaque) {
-    if (!g_ready || !src || sw <= 0 || sh <= 0) return;
+                        int x, int y, int opaque, int opacity) {
+    if (!g_ready || !src || sw <= 0 || sh <= 0 || opacity <= 0) return;
+    if (opacity > 255) opacity = 255;
     int x1 = x < 0 ? 0 : x, y1 = y < 0 ? 0 : y;
     int x2 = x + sw; if (x2 > g_w) x2 = g_w;
     int y2 = y + sh; if (y2 > g_h) y2 = g_h;
@@ -816,15 +953,25 @@ void fb_compose_surface(const uint32_t* src, int sw, int sh,
         const uint32_t* srow = src + (size_t)(py - y) * sw + (x1 - x);
         uint32_t* drow = g_back + (size_t)py * g_w + x1;
         int n = x2 - x1;
-        if (opaque) {
-            memcpy(drow, srow, (size_t)n * 4);
+        if (opacity == 255) {
+            if (opaque) {
+                memcpy(drow, srow, (size_t)n * 4);
+                continue;
+            }
+            for (int i = 0; i < n; i++) {
+                uint32_t p = srow[i];
+                uint32_t a = p >> 24;
+                if (a == 255)   drow[i] = p;
+                else if (a)     drow[i] = fb_blend_pixel(drow[i], p);
+            }
             continue;
         }
+        /* Fading: scale every pixel's alpha */
         for (int i = 0; i < n; i++) {
             uint32_t p = srow[i];
-            uint32_t a = p >> 24;
-            if (a == 255)   drow[i] = p;
-            else if (a)     drow[i] = fb_blend_pixel(drow[i], p);
+            uint32_t a = opaque ? 255 : (p >> 24);
+            a = a * (uint32_t)opacity / 255;
+            if (a) drow[i] = fb_blend_pixel(drow[i], (a << 24) | (p & 0x00FFFFFFu));
         }
     }
     mark(x1, y1, x2 - x1, y2 - y1);

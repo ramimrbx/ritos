@@ -111,11 +111,12 @@ OBJ = $(ARCH_OBJS) \
 # Objects shared by the apps
 APP_SHIM   = $(BUILD)/userspace/runtime/application_shim.o $(BUILD)/kernel/library/string.o
 # Turns an app module into a standalone program with its own window
-APP_HOST   = $(BUILD)/userspace/runtime/application_host.o
+APP_HOST   = $(BUILD)/userspace/runtime/application_host.o \
+             $(BUILD)/userspace/libraries/graphical_interface/source/context_menu.o
 GUI_WINDOW = $(BUILD)/userspace/libraries/graphical_interface/source/window.o
 GUI_APPS   = $(BUILD)/userspace/libraries/graphical_interface/source/application_windows.o $(GUI_WINDOW)
 
-all: assets/generated/font_8x16.h assets/generated/icons_32.h assets/generated/instrument_font.h $(BIN) $(IMAGE)
+all: assets/generated/font_8x16.h assets/generated/icons_32.h assets/generated/instrument_font.h assets/generated/bengali_font.h $(BIN) $(IMAGE)
 
 assets/generated/font_8x16.h:
 	python3 tools/generate_font.py
@@ -126,6 +127,12 @@ assets/generated/instrument_font.h: tools/generate_system_font.py
 
 assets/generated/icons_32.h:
 	python3 tools/generate_icons.py
+
+# Bengali glyph tables, shaped at build time with HarfBuzz. The generated
+# header is kept in the repository; it is only rebuilt when missing
+# (needs: pip install uharfbuzz freetype-py).
+assets/generated/bengali_font.h:
+	python3 tools/generate_bengali_font.py
 
 $(BIN): $(OBJ) $(LINKER_SCRIPT)
 	@mkdir -p $(@D)
@@ -200,7 +207,7 @@ $(BUILD)/%.rbx: $(BUILD)/%.elf $(TOOLS)/elf_to_rbx
 	$(TOOLS)/elf_to_rbx --type=$(or $(RBX_TYPE),module) $(if $(RBX_ICON),--icon=$(RBX_ICON)) $< $@
 
 # ── ELF link rules for shell components (userspace/shell/) ────────────────
-$(BUILD)/userspace/shell/desktop/desktop.elf: $(BUILD)/userspace/shell/desktop/main.o $(GUI_WINDOW) $(APP_SHIM)
+$(BUILD)/userspace/shell/desktop/desktop.elf: $(BUILD)/userspace/shell/desktop/main.o $(BUILD)/userspace/libraries/graphical_interface/source/context_menu.o $(GUI_WINDOW) $(APP_SHIM)
 	@mkdir -p $(@D)
 	$(LD) $(LDFLAGS_APP) -Ttext $(desktop_ADDR) -e _start -o $@ $^
 

@@ -4,6 +4,7 @@
 #include <rit/system.hpp>
 #include <rit/rbx_module.h>
 #include <rit/rbx_format.h>
+#include <ritos/context_menu.hpp>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -34,7 +35,7 @@ extern "C" void* memset(void* buffer, int value, size_t size);
 #define SLOT_H   90
 #define GRID_X0  16
 #define GRID_Y0  16
-#define ICON_PX  48   /* embedded 32x32 icons drawn scaled to 48x48 */
+#define ICON_PX  48   /* embedded 64x64 icons drawn scaled to 48x48 */
 
 struct Shortcut {
     char label[24];
@@ -109,6 +110,23 @@ static int g_hover_icon = -1;
 static int g_last_minute = -1;
 static char g_last_appearance = 0;
 
+/* Right-click menus */
+static ritos::ContextMenu g_context;
+enum {
+    CTX_TERMINAL = 1, CTX_FILES, CTX_MONITOR, CTX_PERSONALIZE, CTX_REFRESH,
+    CTX_TASK_RESTORE, CTX_TASK_MINIMIZE, CTX_TASK_CLOSE, CTX_SHOW_DESKTOP,
+};
+static int g_context_task = -1;        /* window id the taskbar menu is for */
+
+/* Taskbar tooltips: shown after the pointer rests on a button */
+#define TIP_DELAY_MS 500
+#define TIP_NONE   -1
+#define TIP_START  -2
+#define TIP_CLOCK  -3
+static int      g_tip_item = TIP_NONE; /* task index, TIP_START, TIP_CLOCK */
+static uint32_t g_tip_due = 0;         /* 0 = nothing pending             */
+static int      g_tip_window = -1;
+
 /* Application windows, for the taskbar (oldest first) */
 #define MAX_TASKS 32
 static ritos_window_entry g_tasks[MAX_TASKS];
@@ -168,7 +186,7 @@ static void draw_icon_slot(int idx) {
     int ix = sx + (SLOT_W - 8 - ICON_PX) / 2;
     int iy = sy + 8;
     if (sc.icon) {
-        g_api->fb_blit_argb_scaled(sc.icon, 32, 32, ix, iy, ICON_PX, ICON_PX);
+        g_api->fb_blit_argb_scaled(sc.icon, RBX_ICON_DIM, RBX_ICON_DIM, ix, iy, ICON_PX, ICON_PX);
     } else {
         g_api->fb_fill_rounded_rect(ix, iy, ICON_PX, ICON_PX, 8, fluent::ACCENT);
         char ch[2] = { sc.label[0], '\0' };
@@ -262,6 +280,234 @@ static Desktop_Interface g_di = {
     .get_window_icon     = di_get_window_icon,
 };
 
+/* ── Taskbar geometry (same numbers as the taskbar module) ─────────────── */
+
+#define TB_START_X  8
+#define TB_BTN_W    40
+#define TB_BTN_GAP  4
+#define TB_WIN_X0   (TB_START_X + TB_BTN_W + TB_BTN_GAP + 8)
+#define TB_CLOCK_W  96
+
+/* Task index of the taskbar button at x, or -1 */
+static int task_button_at(int x) {
+    int bx = TB_WIN_X0;
+    int max_x = g_sw - TB_CLOCK_W - TB_BTN_W;
+    for (int i = 0; i < g_task_count; i++) {
+        if (!(g_tasks[i].flags & RITOS_WINDOW_VISIBLE)) continue;
+        if (bx + TB_BTN_W > max_x) break;
+        if (x >= bx && x < bx + TB_BTN_W) return i;
+        bx += TB_BTN_W + TB_BTN_GAP;
+    }
+    return -1;
+}
+
+static int task_button_x(int index) {
+    int bx = TB_WIN_X0;
+    for (int i = 0; i < g_task_count; i++) {
+        if (!(g_tasks[i].flags & RITOS_WINDOW_VISIBLE)) continue;
+        if (i == index) return bx;
+        bx += TB_BTN_W + TB_BTN_GAP;
+    }
+    return bx;
+}
+
+/* ── Tooltips ─────────────────────────────────────────────────────────── */
+
+static void append(char* dst, int max, const char* src) {
+    int n = 0; while (dst[n]) n++;
+    while (*src && n < max - 1) dst[n++] = *src++;
+    dst[n] = '\0';
+}
+
+static void append_number(char* dst, int max, int value) {
+    char tmp[12]; int n = 0;
+    if (value == 0) tmp[n++] = '0';
+    while (value > 0 && n < 11) { tmp[n++] = (char)('0' + value % 10); value /= 10; }
+    char out[12]; int k = 0;
+    while (n > 0) out[k++] = tmp[--n];
+    out[k] = '\0';
+    append(dst, max, out);
+}
+
+/* Same number in Bengali digits */
+static void append_bengali_number(char* dst, int max, int value) {
+    static const char* const digits[10] = {
+        "\u09E6", "\u09E7", "\u09E8", "\u09E9", "\u09EA",
+        "\u09EB", "\u09EC", "\u09ED", "\u09EE", "\u09EF" };
+    char tmp[12]; int n = 0;
+    if (value == 0) tmp[n++] = 0;
+    while (value > 0 && n < 11) { tmp[n++] = (char)(value % 10); value /= 10; }
+    while (n > 0) append(dst, max, digits[(int)tmp[--n]]);
+}
+
+/* Day of the week, 0 = Sunday (Sakamoto) */
+static int weekday(int y, int m, int d) {
+    static const int t[] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+    if (m < 3) y -= 1;
+    return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
+}
+
+static void clock_tooltip(char* line1, char* line2, int max) {
+    static const char* const days[7] = { "Sunday", "Monday", "Tuesday", "Wednesday",
+                                         "Thursday", "Friday", "Saturday" };
+    static const char* const months[12] = { "January", "February", "March", "April",
+        "May", "June", "July", "August", "September", "October", "November", "December" };
+    static const char* const bn_days[7] = {
+        "\u09B0\u09AC\u09BF\u09AC\u09BE\u09B0",             /* রবিবার   */
+        "\u09B8\u09CB\u09AE\u09AC\u09BE\u09B0",             /* সোমবার   */
+        "\u09AE\u0999\u09CD\u0997\u09B2\u09AC\u09BE\u09B0", /* মঙ্গলবার */
+        "\u09AC\u09C1\u09A7\u09AC\u09BE\u09B0",             /* বুধবার   */
+        "\u09AC\u09C3\u09B9\u09B8\u09CD\u09AA\u09A4\u09BF\u09AC\u09BE\u09B0", /* বৃহস্পতিবার */
+        "\u09B6\u09C1\u0995\u09CD\u09B0\u09AC\u09BE\u09B0", /* শুক্রবার */
+        "\u09B6\u09A8\u09BF\u09AC\u09BE\u09B0" };           /* শনিবার   */
+    static const char* const bn_months[12] = {
+        "\u099C\u09BE\u09A8\u09C1\u09DF\u09BE\u09B0\u09BF",   /* জানুয়ারি  */
+        "\u09AB\u09C7\u09AC\u09CD\u09B0\u09C1\u09DF\u09BE\u09B0\u09BF", /* ফেব্রুয়ারি */
+        "\u09AE\u09BE\u09B0\u09CD\u099A",                       /* মার্চ     */
+        "\u098F\u09AA\u09CD\u09B0\u09BF\u09B2",                 /* এপ্রিল   */
+        "\u09AE\u09C7",                                           /* মে       */
+        "\u099C\u09C1\u09A8",                                     /* জুন      */
+        "\u099C\u09C1\u09B2\u09BE\u0987",                       /* জুলাই    */
+        "\u0986\u0997\u09B8\u09CD\u099F",                       /* আগস্ট    */
+        "\u09B8\u09C7\u09AA\u09CD\u099F\u09C7\u09AE\u09CD\u09AC\u09B0", /* সেপ্টেম্বর */
+        "\u0985\u0995\u09CD\u099F\u09CB\u09AC\u09B0",         /* অক্টোবর  */
+        "\u09A8\u09AD\u09C7\u09AE\u09CD\u09AC\u09B0",         /* নভেম্বর  */
+        "\u09A1\u09BF\u09B8\u09C7\u09AE\u09CD\u09AC\u09B0" }; /* ডিসেম্বর */
+    int y = 0, m = 1, d = 1;
+    g_api->get_date(&y, &m, &d);
+    if (y < 100) y += 2000;
+    if (m < 1 || m > 12) m = 1;
+    int wd = weekday(y, m, d);
+    line1[0] = line2[0] = '\0';
+    append(line1, max, days[wd]); append(line1, max, ", ");
+    append_number(line1, max, d); append(line1, max, " ");
+    append(line1, max, months[m - 1]); append(line1, max, " ");
+    append_number(line1, max, y);
+    append(line2, max, bn_days[wd]); append(line2, max, ", ");
+    append_bengali_number(line2, max, d); append(line2, max, " ");
+    append(line2, max, bn_months[m - 1]); append(line2, max, " ");
+    append_bengali_number(line2, max, y);
+}
+
+static void hide_tooltip() {
+    if (g_tip_window >= 0) g_api->window_destroy(g_tip_window);
+    g_tip_window = -1;
+}
+
+static void show_tooltip() {
+    hide_tooltip();
+    char line1[96], line2[160];
+    line1[0] = line2[0] = '\0';
+    int anchor_x;
+    if (g_tip_item == TIP_START) {
+        append(line1, sizeof(line1), "Start");
+        anchor_x = TB_START_X + TB_BTN_W / 2;
+    } else if (g_tip_item == TIP_CLOCK) {
+        clock_tooltip(line1, line2, sizeof(line2));
+        anchor_x = g_sw - TB_CLOCK_W / 2 - 4;
+    } else if (g_tip_item >= 0 && g_tip_item < g_task_count) {
+        append(line1, sizeof(line1), g_tasks[g_tip_item].title);
+        anchor_x = task_button_x(g_tip_item) + TB_BTN_W / 2;
+    } else {
+        return;
+    }
+    int lh = g_api->fb_font_height(RITOS_FONT_SMALL);
+    int w1 = g_api->fb_text_width(line1, RITOS_FONT_SMALL);
+    int w2 = line2[0] ? g_api->fb_text_width(line2, RITOS_FONT_SMALL) : 0;
+    int w = (w1 > w2 ? w1 : w2) + 20;
+    int h = (line2[0] ? lh * 2 + 4 : lh) + 14;
+    int x = anchor_x - w / 2;
+    if (x + w > g_sw - 6) x = g_sw - 6 - w;
+    if (x < 6) x = 6;
+    int y = panel_y() - h - 8;
+
+    ritos_window_spec spec;
+    spec.x = x; spec.y = y; spec.width = w; spec.height = h;
+    spec.layer = RITOS_LAYER_POPUP;
+    spec.flags = RITOS_WINDOW_SHADOW | RITOS_WINDOW_NO_INPUT;
+    spec.title = "Tooltip";
+    g_tip_window = g_api->window_create(&spec);
+    if (g_tip_window < 0) return;
+    g_api->window_begin_paint(g_tip_window, 0, 0);
+    fluent::rrect(0, 0, w, h, 6, 0xFCF9F9F9u);
+    fluent::stroke(0, 0, w, h, 6, 0x26000000u);
+    fluent::text(line1, fluent::TEXT, 10, 7, fluent::FONT_SMALL);
+    if (line2[0]) fluent::text(line2, fluent::TEXT_SEC, 10, 7 + lh + 4, fluent::FONT_SMALL);
+    g_api->window_present(g_tip_window, 0, 0, 0, 0);
+    g_api->window_set_state(g_tip_window, RITOS_WINDOW_SHOW);
+}
+
+/* The pointer moved over the taskbar: which button would a tooltip be for */
+static void track_tooltip(int x) {
+    int item = TIP_NONE;
+    if (x >= TB_START_X && x < TB_START_X + TB_BTN_W) item = TIP_START;
+    else if (x >= g_sw - TB_CLOCK_W - 4) item = TIP_CLOCK;
+    else item = task_button_at(x);
+    if (item == g_tip_item) return;
+    hide_tooltip();
+    g_tip_item = item;
+    g_tip_due = item == TIP_NONE ? 0 : g_api->uptime_ms() + TIP_DELAY_MS;
+}
+
+static void cancel_tooltip() {
+    hide_tooltip();
+    g_tip_item = TIP_NONE;
+    g_tip_due = 0;
+}
+
+/* ── Right-click menus ────────────────────────────────────────────────── */
+
+static void desktop_menu(int x, int y) {
+    static const ritos::MenuItem items[] = {
+        { "Open Terminal",   CTX_TERMINAL,    true },
+        { "File Manager",    CTX_FILES,       true },
+        { "System Monitor",  CTX_MONITOR,     true },
+        { nullptr,           0,               false },
+        { "Personalize",     CTX_PERSONALIZE, true },
+        { "Refresh",         CTX_REFRESH,     true },
+    };
+    g_context.open(items, 6, x, y);
+}
+
+static void taskbar_menu(int x, int y) {
+    int i = task_button_at(x);
+    if (i >= 0) {
+        g_context_task = g_tasks[i].id;
+        bool minimized = (g_tasks[i].flags & RITOS_WINDOW_MINIMIZED) != 0;
+        const ritos::MenuItem items[] = {
+            { minimized ? "Restore" : "Minimize",
+              minimized ? CTX_TASK_RESTORE : CTX_TASK_MINIMIZE, true },
+            { nullptr,        0,              false },
+            { "Close window", CTX_TASK_CLOSE, true },
+        };
+        g_context.open(items, 3, x, y);
+        return;
+    }
+    static const ritos::MenuItem items[] = {
+        { "Show desktop",   CTX_SHOW_DESKTOP, true },
+        { "System Monitor", CTX_MONITOR,      true },
+    };
+    g_context_task = -1;
+    g_context.open(items, 2, x, y);
+}
+
+static void context_choice(int choice) {
+    switch (choice) {
+    case CTX_TERMINAL:     g_api->spawn("Terminal"); break;
+    case CTX_FILES:        g_api->spawn("File Manager"); break;
+    case CTX_MONITOR:      g_api->spawn("System Monitor"); break;
+    case CTX_PERSONALIZE:  g_api->spawn("Settings"); break;
+    case CTX_REFRESH:      load_shortcuts(); draw_background(); break;
+    case CTX_TASK_RESTORE: g_api->window_set_state(g_context_task, RITOS_WINDOW_ACTIVATE); break;
+    case CTX_TASK_MINIMIZE:g_api->window_set_state(g_context_task, RITOS_WINDOW_MINIMIZE); break;
+    case CTX_TASK_CLOSE:   g_api->window_set_state(g_context_task, RITOS_WINDOW_CLOSE); break;
+    case CTX_SHOW_DESKTOP:
+        for (int i = 0; i < g_task_count; i++)
+            g_api->window_set_state(g_tasks[i].id, RITOS_WINDOW_MINIMIZE);
+        break;
+    }
+}
+
 /* ── Events ───────────────────────────────────────────────────────────── */
 
 static int icon_at(int x, int y) {
@@ -287,6 +533,7 @@ static void background_event(const ritos_event& ev) {
         break;
     }
     case RITOS_EVENT_MOUSE_DOWN: {
+        if (ev.key & 2) { desktop_menu(ev.x, ev.y); break; }
         if (!(ev.key & 1)) break;
         int i = icon_at(ev.x, ev.y);
         if (i >= 0) g_api->spawn(g_shortcuts[i].target);
@@ -300,13 +547,17 @@ static void panel_event(const ritos_event& ev) {
     switch (ev.type) {
     case RITOS_EVENT_MOUSE_MOVE:
         g_mouse_x = sx; g_mouse_y = sy;
+        track_tooltip(sx);
         draw_panel();
         break;
     case RITOS_EVENT_MOUSE_LEAVE:
         g_mouse_x = g_mouse_y = -1;
+        cancel_tooltip();
         draw_panel();
         break;
     case RITOS_EVENT_MOUSE_DOWN:
+        cancel_tooltip();
+        if (ev.key & 2) { taskbar_menu(sx, sy); break; }
         if (!(ev.key & 1)) break;
         g_mouse_x = sx; g_mouse_y = sy;
         if (g_taskbar) g_taskbar->handle_click(g_taskbar->instance, sx, sy);
@@ -396,8 +647,30 @@ extern "C" void _start(const RitOS_API* api) {
     draw_panel();
 
     ritos_event ev;
+    uint32_t next_tick = api->uptime_ms() + 1000;
     for (;;) {
-        if (!api->wait_event(&ev, 1000)) { tick(); continue; }
+        uint32_t now = api->uptime_ms();
+        uint32_t wake = next_tick;
+        if (g_tip_due && (int32_t)(g_tip_due - wake) < 0) wake = g_tip_due;
+        int32_t wait = (int32_t)(wake - now);
+        int got = wait > 0 ? api->wait_event(&ev, (uint32_t)wait) : 0;
+
+        now = api->uptime_ms();
+        if (g_tip_due && (int32_t)(now - g_tip_due) >= 0) {
+            g_tip_due = 0;
+            show_tooltip();
+        }
+        if ((int32_t)(now - next_tick) >= 0) {
+            next_tick = now + 1000;
+            tick();
+        }
+        if (!got) continue;
+
+        if (g_context.owns(ev.window)) {
+            int choice = g_context.handle_event(ev);
+            if (choice >= 0) context_choice(choice);
+            continue;
+        }
         if (ev.window == g_background)  background_event(ev);
         else if (ev.window == g_panel)  panel_event(ev);
         else if (ev.window == g_menu)   menu_event(ev);

@@ -1,6 +1,7 @@
 #include <ritos/fluent.hpp>
 #include <rit/system.hpp>
 #include <rit/rbx_module.h>
+#include <rit/rbx_format.h>
 
 extern const RitOS_API* g_api;
 
@@ -69,8 +70,8 @@ extern "C" rbx_module* rbx_module_init(const RitOS_API* api, const Desktop_Inter
 
                 const unsigned int* icon = d->get_window_icon ? d->get_window_icon(w) : 0;
                 if (icon) {
-                    g_api->fb_blit_argb((const uint32_t*)icon,
-                                        bx + (BTN_W - 32) / 2, by + (BTN_H - 32) / 2, 32, 32);
+                    g_api->fb_blit_argb_scaled((const uint32_t*)icon, RBX_ICON_DIM, RBX_ICON_DIM,
+                                               bx + (BTN_W - 28) / 2, by + (BTN_H - 28) / 2, 28, 28);
                 } else {
                     const char* t = d->get_window_title(w);
                     char ch[2] = { t && t[0] ? t[0] : '?', 0 };

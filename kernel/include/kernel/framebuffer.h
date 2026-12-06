@@ -86,9 +86,10 @@ int  fb_screen_height(void);
 void fb_set_clip(int x0, int y0, int x1, int y1);   /* exclusive end */
 void fb_clear_clip(void);
 /* Put a window surface on screen at (x,y), honouring the clip; opaque
- * surfaces are copied row by row, others alpha-blended. */
+ * surfaces are copied row by row, others alpha-blended. opacity 0..255
+ * fades the whole surface (animations). */
 void fb_compose_surface(const uint32_t* pixels, int width, int height,
-                        int x, int y, int opaque);
+                        int x, int y, int opaque, int opacity);
 
 /* ─── Hardware-style cursor overlay ──────────────────────────────────── */
 /* The cursor is stamped straight into video memory at flush time, never

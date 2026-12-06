@@ -3,11 +3,16 @@
 
 namespace rit {
 
+/* Contents live on the kernel heap and grow as needed (up to
+ * VFS_MAX_FILE_SIZE); they are always followed by a terminating zero. */
+#define VFS_MAX_FILE_SIZE (8 * 1024 * 1024)
+
 struct VirtualFile {
-	char name[64];
-	char content[65536]; // 64KB file size limit
-	int length;
-	bool is_used;
+	char  name[64];
+	char* content;
+	int   length;
+	int   capacity;
+	bool  is_used;
 };
 
 class VFS {

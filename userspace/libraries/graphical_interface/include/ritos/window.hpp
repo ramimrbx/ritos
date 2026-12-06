@@ -66,6 +66,13 @@ public:
 		}
 	}
 
+	/* Change the size (in 8x16 cells), e.g. after the user dragged an
+	 * edge. Apps that cache layout can override this. */
+	virtual void set_size(int width, int height) {
+		m_width = width;
+		m_height = height;
+	}
+
 	/* Lets the chrome show caption-button hover; each app module calls
 	 * this once in rbx_module_init with the interface it was handed. */
 	static void set_desktop_interface(const Desktop_Interface* di);

@@ -1,6 +1,7 @@
 #include <rit/ritos_api.h>
 #include <rit/rbx_module.h>
 #include <ritos/window.hpp>
+#include <ritos/context_menu.hpp>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -33,6 +34,10 @@ static uint32_t g_last_title_click = 0;
 
 /* Apps that show live information get redrawn every second */
 static bool g_live = false;
+
+/* Right click on the title bar: the window menu */
+static ritos::ContextMenu g_menu;
+enum { MENU_RESTORE = 1, MENU_MINIMIZE, MENU_MAXIMIZE, MENU_CLOSE };
 
 /* ── The desktop interface an app sees ────────────────────────────────── */
 
@@ -83,6 +88,7 @@ static bool in_caption_row(int y) { return y >= 0 && y < ritos::kTitlebarPx; }
 
 static void redraw() {
 	if (!g_api->window_info(g_window, &g_info) || !g_info.pixels) return;
+	g_api->window_begin_paint(g_window, 0, 0);
 	/* Start from transparent so the rounded corners stay see-through */
 	memset(g_info.pixels, 0, (size_t)g_info.width * g_info.height * 4);
 	g_module->draw(g_module->instance);
@@ -104,6 +110,28 @@ static void toggle_maximize() {
 	if (!g_module->set_maximized) return;
 	bool maximized = (g_info.flags & RITOS_WINDOW_MAXIMIZED) != 0;
 	g_api->window_set_state(g_window, maximized ? RITOS_WINDOW_RESTORE : RITOS_WINDOW_MAXIMIZE);
+}
+
+static void show_window_menu(int x, int y) {
+	bool maximized = (g_info.flags & RITOS_WINDOW_MAXIMIZED) != 0;
+	bool can_maximize = g_module->set_maximized != nullptr;
+	const ritos::MenuItem items[] = {
+		{ "Restore",  MENU_RESTORE,  maximized },
+		{ "Minimize", MENU_MINIMIZE, true },
+		{ "Maximize", MENU_MAXIMIZE, can_maximize && !maximized },
+		{ nullptr,    0,             false },
+		{ "Close",    MENU_CLOSE,    true },
+	};
+	g_menu.open(items, 5, g_info.x + x, g_info.y + y);
+}
+
+static void menu_choice(int choice) {
+	switch (choice) {
+	case MENU_RESTORE:
+	case MENU_MAXIMIZE:  toggle_maximize(); break;
+	case MENU_MINIMIZE:  g_api->window_set_state(g_window, RITOS_WINDOW_MINIMIZE); break;
+	case MENU_CLOSE:     close_app(); break;
+	}
 }
 
 /* Left button pressed at (x, y) in window coordinates */
@@ -155,10 +183,10 @@ extern "C" void _start(const RitOS_API* api) {
 	ritos_window_spec spec;
 	spec.x = x; spec.y = y; spec.width = w; spec.height = h;
 	spec.layer = RITOS_LAYER_NORMAL;
-	spec.flags = RITOS_WINDOW_VISIBLE | RITOS_WINDOW_SHADOW;
+	spec.flags = RITOS_WINDOW_VISIBLE | RITOS_WINDOW_SHADOW | RITOS_WINDOW_RESIZABLE;
 	spec.title = g_title;
 	g_window = api->window_create(&spec);
-	if (g_window < 0) return;
+	if (g_window < 0) api->exit_program(1);      /* not enough memory for a window */
 	api->window_begin_paint(g_window, 0, 0);
 	redraw();
 
@@ -168,10 +196,17 @@ extern "C" void _start(const RitOS_API* api) {
 			redraw();                         /* live apps: once a second */
 			continue;
 		}
+		if (g_menu.owns(ev.window)) {
+			int choice = g_menu.handle_event(ev);
+			if (choice >= 0) menu_choice(choice);
+			continue;
+		}
+		if (ev.window != g_window) continue;
 		switch (ev.type) {
 		case RITOS_EVENT_MOUSE_DOWN:
 			g_pointer_x = ev.x; g_pointer_y = ev.y;
 			if (ev.key & 1) mouse_down(ev.x, ev.y, ev.time_ms);
+			else if ((ev.key & 2) && in_caption_row(ev.y)) show_window_menu(ev.x, ev.y);
 			break;
 		case RITOS_EVENT_MOUSE_MOVE: {
 			bool was = in_caption_row(g_pointer_y);
@@ -194,11 +229,18 @@ extern "C" void _start(const RitOS_API* api) {
 			g_module->set_active(app, ev.type == RITOS_EVENT_FOCUS ? 1 : 0);
 			redraw();
 			break;
-		case RITOS_EVENT_RESIZE:
-			if (g_module->set_maximized) g_module->set_maximized(app, ev.key ? 1 : 0);
+		case RITOS_EVENT_RESIZE: {
+			/* Maximize / restore go through the app (it remembers its
+			 * size); a size the user dragged is applied directly */
+			ritos::Window* window = static_cast<ritos::Window*>(app);
+			bool was_maximized = window->is_maximized();
+			if (g_module->set_maximized && (ev.key == 1) != was_maximized)
+				g_module->set_maximized(app, ev.key ? 1 : 0);
+			window->set_size(ev.x / 8, ev.y / 16);
 			g_module->set_position(app, 0, 0);
 			redraw();
 			break;
+		}
 		case RITOS_EVENT_CLOSE:
 			close_app();
 			break;

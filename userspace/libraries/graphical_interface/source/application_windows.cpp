@@ -60,7 +60,7 @@ void SystemMonitorWindow::draw() {
 	int cy = by + 28;
 	card(bx, cy, bw, 130);
 	const char* labels[] = { "OS name", "CPU architecture", "Compiler", "Filesystem" };
-	const char* vals[]   = { "RitOS v0.6.0", "x86 (32-bit)", "gcc-elf (C++)", "RAM VirtFS" };
+	const char* vals[]   = { "RitOS v0.7.0", "x86 (32-bit)", "gcc-elf (C++)", "RAM VirtFS" };
 	for (int i = 0; i < 4; i++) {
 		fluent::text(labels[i], fluent::TEXT_SEC, bx + 16, cy + 14 + i * 28);
 		fluent::text(vals[i],   fluent::TEXT,     bx + bw / 2, cy + 14 + i * 28);
@@ -532,11 +532,17 @@ void SettingsWindow::draw() {
 		hbuf[hl]=' '; hbuf[hl+1]='K'; hbuf[hl+2]='B'; hbuf[hl+3]='\0';
 		fluent::text(hbuf, fluent::TEXT_SEC, cx + 16, cy + 140);
 	} else {
-		card(cx, cy, cw, 130);
+		card(cx, cy, cw, 156);
 		fluent::text("RitOS", fluent::TEXT, cx + 16, cy + 14);
-		fluent::text("Version 0.6.0", fluent::TEXT_SEC, cx + 16, cy + 38);
-		fluent::text("A hobby operating system for x86", fluent::TEXT_SEC, cx + 16, cy + 62);
-		fluent::text("Fluent UI shell over a RAM filesystem", fluent::TEXT_SEC, cx + 16, cy + 86);
+		fluent::text("Version 0.7.0", fluent::TEXT_SEC, cx + 16, cy + 38);
+		fluent::text("For desktop, phone and smart devices", fluent::TEXT_SEC, cx + 16, cy + 62);
+		/* রিটওএস - সবার জন্য একটি সহজ অপারেটিং সিস্টেম */
+		fluent::text("\u09B0\u09BF\u099F\u0993\u098F\u09B8 - \u09B8\u09AC\u09BE\u09B0 "
+		             "\u099C\u09A8\u09CD\u09AF \u098F\u0995\u099F\u09BF \u09B8\u09B9\u099C "
+		             "\u0985\u09AA\u09BE\u09B0\u09C7\u099F\u09BF\u0982 "
+		             "\u09B8\u09BF\u09B8\u09CD\u099F\u09C7\u09AE",
+		             fluent::TEXT, cx + 16, cy + 92, fluent::FONT_BODY);
+		fluent::text("Bengali text: Noto Sans Bengali", fluent::TEXT_SEC, cx + 16, cy + 122, fluent::FONT_SMALL);
 	}
 }
 

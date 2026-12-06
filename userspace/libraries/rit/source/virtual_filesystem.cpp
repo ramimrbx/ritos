@@ -1,6 +1,7 @@
 #include <rit/virtual_filesystem.hpp>
 #include <rit/user_profile.h>
 #include <kernel/string.h> // for memcpy
+#include <kernel/memory.h>
 
 namespace rit {
 
@@ -17,6 +18,33 @@ static void str_copy(char* dst, const char* src, int max_len) {
 	dst[i] = '\0';
 }
 
+/* Put new contents into a file, growing its buffer when needed */
+static bool store(VirtualFile& f, const char* content, int length) {
+	if (length < 0) length = 0;
+	if (length > VFS_MAX_FILE_SIZE) length = VFS_MAX_FILE_SIZE;
+	if (!f.content || f.capacity < length + 1) {
+		int capacity = length + 1 < 256 ? 256 : length + 1;
+		char* buffer = (char*)kmalloc((size_t)capacity);
+		if (!buffer) return false;
+		if (f.content) kfree(f.content);
+		f.content = buffer;
+		f.capacity = capacity;
+	}
+	if (length && content) memcpy(f.content, content, (size_t)length);
+	f.content[length] = '\0';
+	f.length = length;
+	return true;
+}
+
+static void release(VirtualFile& f) {
+	if (f.content) kfree(f.content);
+	f.content = nullptr;
+	f.capacity = 0;
+	f.length = 0;
+	f.name[0] = '\0';
+	f.is_used = false;
+}
+
 static bool str_equals(const char* s1, const char* s2) {
 	int i = 0;
 	while (s1[i] != '\0' && s2[i] != '\0') {
@@ -28,10 +56,8 @@ static bool str_equals(const char* s1, const char* s2) {
 
 void VFS::init() {
 	for (int i = 0; i < VFS_MAX_FILES; i++) {
-		g_files[i].is_used = false;
-		g_files[i].name[0] = '\0';
-		g_files[i].content[0] = '\0';
-		g_files[i].length = 0;
+		g_files[i].content = nullptr;
+		release(g_files[i]);
 	}
 	g_file_count = 0;
 
@@ -45,7 +71,7 @@ void VFS::init() {
 		"Welcome to RitOS C++ OS!\n\n"
 		"This is a custom freestanding\n"
 		"operating system running in\n"
-		"VGA text mode with a memory-\n"
+		"its own kernel, with a memory-\n"
 		"resident Virtual File System.\n"
 		"Use File Explorer to CRUD\n"
 		"files, and edit them in this\n"
@@ -72,19 +98,13 @@ bool VFS::create_file(const char* name, const char* content, int length) {
 
 	for (int i = 0; i < VFS_MAX_FILES; i++) {
 		if (!g_files[i].is_used) {
-			str_copy(g_files[i].name, name, 64);
-			if (content) {
-				if (length < 0) {
-					length = 0;
-					while (content[length] != '\0') length++;
-				}
-				if (length > 65535) length = 65535;
-				memcpy(g_files[i].content, content, length);
-				g_files[i].length = length;
-			} else {
-				g_files[i].content[0] = '\0';
-				g_files[i].length = 0;
+			if (content && length < 0) {
+				length = 0;
+				while (content[length] != '\0') length++;
 			}
+			if (!content) length = 0;
+			if (!store(g_files[i], content, length)) return false;
+			str_copy(g_files[i].name, name, 64);
 			g_files[i].is_used = true;
 			g_file_count++;
 			return true;
@@ -110,10 +130,7 @@ bool VFS::write_file(const char* name, const char* content, int length) {
 				length = 0;
 				while (content[length] != '\0') length++;
 			}
-			if (length > 65535) length = 65535;
-			memcpy(g_files[i].content, content, length);
-			g_files[i].length = length;
-			return true;
+			return store(g_files[i], content, length);
 		}
 	}
 	/* Writing a file that doesn't exist yet creates it */
@@ -123,10 +140,7 @@ bool VFS::write_file(const char* name, const char* content, int length) {
 bool VFS::delete_file(const char* name) {
 	for (int i = 0; i < VFS_MAX_FILES; i++) {
 		if (g_files[i].is_used && str_equals(g_files[i].name, name)) {
-			g_files[i].is_used = false;
-			g_files[i].name[0] = '\0';
-			g_files[i].content[0] = '\0';
-			g_files[i].length = 0;
+			release(g_files[i]);
 			g_file_count--;
 			return true;
 		}

@@ -89,6 +89,12 @@ int  process_get_paint_target(int* origin_x, int* origin_y);
 int  process_program_path(int pid, char* out, int max);
 int  process_find_by_program(const char* path);   /* pid or -1 */
 
+/* A page fault inside the stack area: map the page. 1 if it did. */
+int  process_grow_stack(uint32_t address);
+
+struct address_space;
+struct address_space* process_address_space(int pid);  /* null if gone */
+
 /* Statistics for the system monitor */
 uint32_t scheduler_idle_permille(void);   /* idle share of the last second */
 

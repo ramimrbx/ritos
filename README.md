@@ -234,6 +234,32 @@ events for the program under the pointer or in focus. Window dragging,
 minimizing, maximizing and focus are handled by the system, so even a busy
 program's window can still be moved or minimized.
 
+Windows fade and slide when they open, close, minimize and come back.
+Application windows can be resized by dragging their left, right or bottom
+edge or a bottom corner (the pointer changes shape there); the outline
+follows the pointer and the app gets the new size on release.
+
+### Shell features
+* **Right-click menus** - on the desktop (Terminal, File Manager, System
+  Monitor, Personalize, Refresh), on taskbar buttons (Minimize/Restore,
+  Close window), on the empty taskbar (Show desktop) and on every title bar
+  (Restore, Minimize, Maximize, Close). Menus are a small reusable class,
+  `ritos::ContextMenu` (`graphical_interface/context_menu.hpp`).
+* **Tooltips** - resting the pointer on a taskbar button shows the window
+  title; on the clock, the full date in English and Bengali.
+* **Icons** - 64x64 app icons, drawn from `assets/sources/icons/*.svg` and
+  embedded in each `.rbx`.
+
+### Bengali text
+`fb_draw_text` takes UTF-8 and draws Bengali with Noto Sans Bengali (SIL
+Open Font License). Shaping is done at build time with HarfBuzz
+(`tools/generate_bengali_font.py`): every consonant with every vowel sign,
+hasanta, ya-phala, ra-phala, reph and the common conjuncts are prepared as
+single pictures; at run time the longest prepared sequence is used, a
+pre-base vowel sign after a conjunct is moved in front of it, and marks are
+placed on the letter before them. Typing Bengali (an input method) is not
+there yet.
+
 API version 3 adds `window_create`, `window_info`, `window_begin_paint`,
 `window_present`, `window_set_state`, `window_list`, `wait_event`, `spawn`
 and `exit_program`.
@@ -265,7 +291,7 @@ read and write files on FAT16/FAT32 volumes. In the Terminal:
 
 Attach a disk in QEMU with:
 ```bash
-qemu-system-i386 -cdrom build/ritos-v0.6.0.iso -boot d \
+qemu-system-i386 -cdrom build/ritos-v0.7.0.iso -boot d \
     -drive file=disk.img,format=raw,if=ide
 ```
 
@@ -276,7 +302,7 @@ qemu-system-i386 -cdrom build/ritos-v0.6.0.iso -boot d \
 You can run the bootable ISO using the QEMU emulator:
 
 ```bash
-qemu-system-i386 -cdrom build/ritos-v0.6.0.iso -m 256 -serial stdio
+qemu-system-i386 -cdrom build/ritos-v0.7.0.iso -m 256 -serial stdio
 ```
 
 or simply `make run`.

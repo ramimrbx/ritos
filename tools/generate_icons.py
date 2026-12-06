@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Converts downloaded SVG icons to 32x32 ARGB C array header for framebuffer rendering."""
+"""Renders the app icons (assets/sources/icons/*.svg).
+
+Produces 64x64 ARGB blobs (assets/generated/icons/*.argb) that elf_to_rbx
+embeds into each app's .rbx, plus the legacy 32x32 C header icons_32.h."""
 import os, sys
 
 # (svg name, C identifier, label, target app rbx name)
@@ -33,7 +36,8 @@ def main():
         subprocess.check_call([sys.executable, '-m', 'pip', 'install', 'cairosvg', '-q'])
         import cairosvg
 
-    SIZE = 32
+    SIZE = 32          # legacy header
+    BLOB_SIZE = 64     # embedded in .rbx files (RBX_ICON_DIM)
     os.makedirs('assets/generated', exist_ok=True)
 
     # Accent colors for fallback icons
@@ -42,34 +46,39 @@ def main():
         0xFF6BCB77, 0xFFFF9F43, 0xFFA29BFE, 0xFF74B9FF, 0xFFFF85A1,
     ]
 
+    def to_argb(img):
+        out = []
+        for y in range(img.height):
+            for x in range(img.width):
+                r, g, b, a = img.getpixel((x, y))
+                out.append((a << 24) | (r << 16) | (g << 8) | b)
+        return out
+
     all_pixels = []
     for idx, (svg_name, var, label, app) in enumerate(ICONS):
         svg_path = f"assets/sources/icons/{svg_name}.svg"
+        pixels = blob = None
         if os.path.exists(svg_path):
             try:
-                png = cairosvg.svg2png(url=svg_path, output_width=SIZE*2, output_height=SIZE*2)
+                png = cairosvg.svg2png(url=svg_path, output_width=BLOB_SIZE*2, output_height=BLOB_SIZE*2)
                 img = Image.open(_io.BytesIO(png)).convert('RGBA')
-                img = img.resize((SIZE, SIZE), Image.LANCZOS)
-                pixels = []
-                for y in range(SIZE):
-                    for x in range(SIZE):
-                        r, g, b, a = img.getpixel((x, y))
-                        pixels.append((a << 24) | (r << 16) | (g << 8) | b)
+                pixels = to_argb(img.resize((SIZE, SIZE), Image.LANCZOS))
+                blob = to_argb(img.resize((BLOB_SIZE, BLOB_SIZE), Image.LANCZOS))
                 print(f"  OK: {svg_name}")
             except Exception as e:
                 print(f"  FAIL {svg_name}: {e}, using fallback")
-                fc = FALLBACK_COLORS[idx % len(FALLBACK_COLORS)]
-                pixels = _make_fallback(SIZE, fc, label[0])
         else:
             print(f"  MISSING: {svg_path}, using fallback")
+        if pixels is None:
             fc = FALLBACK_COLORS[idx % len(FALLBACK_COLORS)]
             pixels = _make_fallback(SIZE, fc, label[0])
-        all_pixels.append((var, label, pixels, app))
+            blob = _make_fallback(BLOB_SIZE, fc, label[0])
+        all_pixels.append((var, label, pixels, app, blob))
 
     with open('assets/generated/icons_32.h', 'w') as f:
         f.write('#ifndef ICONS_32_H\n#define ICONS_32_H\n#include <stdint.h>\n\n')
         f.write(f'#define ICON_SIZE 32\n#define ICON_COUNT {len(ICONS)}\n\n')
-        for (var, label, pixels, _app) in all_pixels:
+        for (var, label, pixels, _app, _b) in all_pixels:
             f.write(f'static const uint32_t ICON_{var}[{SIZE*SIZE}] = {{\n')
             for i, p in enumerate(pixels):
                 if i % 8 == 0: f.write('  ')
@@ -79,12 +88,12 @@ def main():
             f.write('\n};\n\n')
 
         f.write(f'static const uint32_t* const g_icon_pixels[ICON_COUNT] = {{\n')
-        for (var, _, _, _app) in all_pixels:
+        for (var, _, _, _app, _b) in all_pixels:
             f.write(f'  ICON_{var},\n')
         f.write('};\n\n')
 
         f.write(f'static const char* const g_icon_labels[ICON_COUNT] = {{\n')
-        for (_, label, _, _app) in all_pixels:
+        for (_, label, _, _app, _b) in all_pixels:
             f.write(f'  "{label}",\n')
         f.write('};\n\n#endif\n')
     print("Generated assets/generated/icons_32.h")
@@ -93,9 +102,9 @@ def main():
     # (--icon=...) so executables carry their own icon.
     import struct
     os.makedirs('assets/generated/icons', exist_ok=True)
-    for (_, _, pixels, app) in all_pixels:
+    for (_, _, _pixels, app, blob) in all_pixels:
         with open(f'assets/generated/icons/{app}.argb', 'wb') as f:
-            f.write(struct.pack(f'<{len(pixels)}I', *pixels))
+            f.write(struct.pack(f'<{len(blob)}I', *blob))
         print(f"Generated assets/generated/icons/{app}.argb")
 
 def _make_fallback(size, color, letter):

@@ -70,6 +70,9 @@ case "$COMMAND" in
         echo "[RitOS ToolSync] Installing and updating system tools..."
         sudo apt-get install -y "${PACKAGES[@]}"
 
+        echo "[RitOS ToolSync] Installing font shaping tools (Bengali glyph tables)..."
+        python3 -m pip install --user --break-system-packages uharfbuzz freetype-py || true
+
         echo "[RitOS ToolSync] All packages successfully installed and updated!"
         ;;
 

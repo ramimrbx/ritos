@@ -127,6 +127,11 @@ static void handle_exception(interrupt_frame_t* f) {
 	uint32_t address = vector == 14 ? read_cr2() : 0;
 	const char* name = g_exception_names[vector & 31];
 
+	/* A program (or the kernel on its behalf) touched the next page of
+	 * its stack: map it and carry on */
+	if (vector == 14 && scheduler_current_is_user() && process_grow_stack(address))
+		return;
+
 	if (frame_from_user(f)) {
 		/* A program misbehaved: end it, keep the system running */
 		process_fault_current(name, f->eip, address);

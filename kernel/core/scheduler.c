@@ -231,7 +231,9 @@ int process_spawn(const char* path_argument, const void* api) {
 	vm_space_activate(p->space);
 
 	uint32_t entry = 0;
-	int ok = vm_map_user(p->space, USER_STACK_BOTTOM, USER_STACK_SIZE, 1) &&
+	/* Only the top of the stack is mapped now; the rest arrives page by
+	 * page as the program grows into it (process_grow_stack) */
+	int ok = vm_map_user(p->space, USER_STACK_TOP - USER_STACK_INITIAL, USER_STACK_INITIAL, 1) &&
 	         vm_map_user(p->space, USER_RUNTIME_PAGE, PAGE_SIZE, 1);
 	if (ok) entry = program_load_image(path, 2 /* RBX_TYPE_PROGRAM */);
 	uint32_t user_sp = USER_STACK_TOP;
@@ -578,4 +580,15 @@ int process_find_by_program(const char* path) {
 	}
 	irq_restore(flag);
 	return pid;
+}
+
+address_space_t* process_address_space(int pid) {
+	process_t* p = find_process(pid);
+	return (p && p->alive) ? p->space : 0;
+}
+
+int process_grow_stack(uint32_t address) {
+	process_t* p = g_current ? g_current->process : 0;
+	if (!p || address < USER_STACK_BOTTOM || address >= USER_STACK_TOP) return 0;
+	return vm_map_user(p->space, address & ~(PAGE_SIZE - 1), PAGE_SIZE, 1);
 }

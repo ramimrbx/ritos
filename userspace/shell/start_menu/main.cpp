@@ -179,7 +179,7 @@ extern "C" rbx_module* rbx_module_init(const RitOS_API* api, const Desktop_Inter
 
             int ix = cx + (cw - 32) / 2;
             if (it.icon)
-                g_api->fb_blit_argb(it.icon, ix, cy + 12, 32, 32);
+                g_api->fb_blit_argb_scaled(it.icon, RBX_ICON_DIM, RBX_ICON_DIM, ix - 2, cy + 10, 36, 36);
             else
                 fluent::glyph_app(ix, cy + 12, 32);
 

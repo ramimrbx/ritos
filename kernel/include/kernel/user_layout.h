@@ -9,7 +9,7 @@
  *   0x40000000 - 0x7FFFFFFF  program images (.rbx load addresses)
  *   0x80000000 - 0x9FFFFFFF  process heap, grown on demand (brk)
  *   0xA0000000 - 0xAFFFFFFF  window surfaces, one 16 MiB slot per window
- *   0xBFE00000 - 0xBFEFFFFF  main thread stack (grows down from the top)
+ *   0xBFE00000 - 0xBFEFFFFF  main thread stack (grows down on demand)
  *   0xBFF00000               per-process runtime page (system gate state)
  *   0xC0000000 and above     kernel-only device memory (framebuffer, ...)
  */
@@ -28,6 +28,7 @@
 #define USER_SURFACE_SLOTS   16
 
 #define USER_STACK_SIZE      0x00100000u            /* 1 MiB */
+#define USER_STACK_INITIAL   0x00010000u            /* mapped at start */
 #define USER_STACK_TOP       0xBFF00000u
 #define USER_STACK_BOTTOM    (USER_STACK_TOP - USER_STACK_SIZE)
 
