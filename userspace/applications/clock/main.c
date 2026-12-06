@@ -63,22 +63,25 @@ static void hand(int cx, int cy, int step, int length, int tail, int width, uint
 static void draw_face(int h, int m, int s) {
 	if (!ui_canvas_begin(g_win, g_face)) return;
 	int c = FACE / 2, r = FACE / 2 - 4;
+	int dark = rt_dark_mode();
+	uint32_t ink = dark ? 0xFFF2F2F2u : 0xFF202124u;
+	uint32_t accent = dark ? 0xFF4CC2FFu : 0xFF0067C0u;
 	gfx_clear(0);
-	gfx_circle(c, c + 3, r + 2, 0x14000000u);           /* soft shadow */
-	gfx_circle(c, c, r + 1, 0x1F000000u);
-	gfx_circle(c, c, r, 0xFFFFFFFFu);
+	gfx_circle(c, c + 3, r + 2, dark ? 0x40000000u : 0x14000000u);   /* soft shadow */
+	gfx_circle(c, c, r + 1, dark ? 0x26FFFFFFu : 0x1F000000u);
+	gfx_circle(c, c, r, dark ? 0xFF2B2B2Bu : 0xFFFFFFFFu);
 	for (int i = 0; i < 60; i++) {
 		int big = i % 5 == 0;
 		int outer = r - 10, inner = r - (big ? 24 : 16);
 		int x0 = c + g_sin[i] * inner / 1024, y0 = c - g_sin[(i + 15) % 60] * inner / 1024;
 		int x1 = c + g_sin[i] * outer / 1024, y1 = c - g_sin[(i + 15) % 60] * outer / 1024;
-		gfx_line(x0, y0, x1, y1, big ? 3 : 1, big ? 0xFF202124u : 0x59000000u);
+		gfx_line(x0, y0, x1, y1, big ? 3 : 1, big ? ink : (dark ? 0x66FFFFFFu : 0x59000000u));
 	}
-	hand(c, c, (h % 12) * 5 + m / 12, r * 52 / 100, 12, 6, 0xFF202124u);
-	hand(c, c, m, r * 74 / 100, 14, 4, 0xFF202124u);
-	hand(c, c, s, r * 82 / 100, 22, 2, 0xFF0067C0u);
-	gfx_circle(c, c, 7, 0xFF0067C0u);
-	gfx_circle(c, c, 3, 0xFFFFFFFFu);
+	hand(c, c, (h % 12) * 5 + m / 12, r * 52 / 100, 12, 6, ink);
+	hand(c, c, m, r * 74 / 100, 14, 4, ink);
+	hand(c, c, s, r * 82 / 100, 22, 2, accent);
+	gfx_circle(c, c, 7, accent);
+	gfx_circle(c, c, 3, dark ? 0xFF2B2B2Bu : 0xFFFFFFFFu);
 	ui_canvas_end(g_win, g_face);
 }
 
@@ -274,6 +277,7 @@ int main(void) {
 		int got = ui_wait(&e, wait);
 		if (got) {
 			if (e.type == RITOS_EVENT_CLOSE) break;
+			if (e.type == RITOS_EVENT_SETTINGS_CHANGED) g_last_second = -1;   /* redraw the face */
 			if (e.type == UI_EVENT_CLICK) {
 				for (int p = 0; p < PAGES; p++) if (e.x == g_tabs[p]) show_page(p);
 				if (e.x == g_sw_start) sw_toggle();

@@ -780,8 +780,18 @@ static void cycle_focus(void) {
 	}
 }
 
-static void key_event(char c) {
-	uint32_t key = (uint8_t)c;
+static void key_event(uint32_t key) {
+	/* The Windows key belongs to the desktop: it opens the start menu */
+	if (key == RITOS_KEY_SUPER) {
+		for (int i = 0; i < MAX_WINDOWS; i++) {
+			window_t* p = &g_windows[i];
+			if (p->used && p->layer == RITOS_LAYER_PANEL) {
+				push_event(p, RITOS_EVENT_KEY, 0, 0, 0, key);
+				break;
+			}
+		}
+		return;
+	}
 	window_t* popup = top_popup();
 	if (popup) {
 		if (popup->flags & RITOS_WINDOW_UI) ui_key(popup->id, key);
@@ -790,7 +800,7 @@ static void key_event(char c) {
 	}
 	window_t* w = by_id(g_focus);
 	if (w && (w->flags & RITOS_WINDOW_UI)) { ui_key(w->id, key); return; }
-	if (c == '\t') { cycle_focus(); return; }
+	if (key == '\t') { cycle_focus(); return; }
 	if (w) push_event(w, RITOS_EVENT_KEY, 0, 0, 0, key);
 }
 
@@ -808,8 +818,8 @@ static void compositor_thread(void* unused) {
 		uint32_t wait = animations_running() ? 15 : ui_next_tick_ms(250);
 		scheduler_wait_input(wait);
 
-		char c;
-		while (keyboard_poll(&c)) key_event(c);
+		uint32_t key;
+		while (keyboard_poll_key(&key)) key_event(key);
 		MouseState m;
 		while (mouse_poll(&m)) {
 			pointer_event(m.pixel_x, m.pixel_y, m.buttons);
@@ -1221,4 +1231,51 @@ void window_broadcast_settings(void) {
 		if (w->used && (w->layer == RITOS_LAYER_PANEL || w->layer == RITOS_LAYER_BACKGROUND))
 			push_event(w, RITOS_EVENT_SETTINGS_CHANGED, 0, 0, 0, 0);
 	}
+}
+
+/* Every window: a system setting such as the theme or the screen changed */
+void window_broadcast_settings_all(void) {
+	for (int i = 0; i < MAX_WINDOWS; i++) {
+		window_t* w = &g_windows[i];
+		if (w->used && !w->ghost) push_event(w, RITOS_EVENT_SETTINGS_CHANGED, 0, 0, 0, 0);
+	}
+}
+
+/* The screen changed size (display mode or scale): fit every window to it
+ * and draw everything again */
+void window_server_screen_changed(void) {
+	int sw = screen_w(), sh = screen_h();
+	for (int i = 0; i < MAX_WINDOWS; i++) {
+		window_t* w = &g_windows[i];
+		if (!w->used) continue;
+		if (w->ghost) { w->anim = ANIM_NONE; forget(w); continue; }
+		w->anim = ANIM_NONE;
+		if (w->layer == RITOS_LAYER_BACKGROUND || w->layer == RITOS_LAYER_PANEL) continue;
+		if (w->flags & RITOS_WINDOW_MAXIMIZED) {
+			int rx = w->restore_x, ry = w->restore_y, rw = w->restore_w, rh = w->restore_h;
+			w->flags &= ~RITOS_WINDOW_MAXIMIZED;
+			maximize(w);
+			w->restore_x = rx; w->restore_y = ry; w->restore_w = rw; w->restore_h = rh;
+			if (w->restore_w > sw) w->restore_w = sw;
+			if (w->restore_h > sh - TASKBAR_PX) w->restore_h = sh - TASKBAR_PX;
+			continue;
+		}
+		/* Too big for the new screen: a resizable window shrinks */
+		int nw = w->w, nh = w->h;
+		if (nw > sw) nw = sw;
+		if (nh > sh - TASKBAR_PX) nh = sh - TASKBAR_PX;
+		if ((nw != w->w || nh != w->h) && (w->flags & RITOS_WINDOW_RESIZABLE) &&
+		    surface_allocate(w, nw, nh)) {
+			if (w->flags & RITOS_WINDOW_UI) ui_resized(w->id);
+			else push_event(w, RITOS_EVENT_RESIZE, nw, nh, 0, 0);
+		}
+		if (w->x + w->w > sw) w->x = sw - w->w;
+		if (w->y + w->h > sh - TASKBAR_PX) w->y = sh - TASKBAR_PX - w->h;
+		if (w->x < 0) w->x = 0;
+		if (w->y < 0) w->y = 0;
+	}
+	if (g_pointer_x >= sw) g_pointer_x = sw - 1;
+	if (g_pointer_y >= sh) g_pointer_y = sh - 1;
+	damage(0, 0, sw, sh);
+	window_broadcast_settings_all();
 }

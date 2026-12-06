@@ -1,3 +1,4 @@
+#include <kernel/debug_log.h>
 #include <kernel/mouse.h>
 #include <kernel/input_output.h>
 #include <kernel/framebuffer.h>
@@ -33,9 +34,41 @@ static void mouse_write(uint8_t val) {
 	outb(0x60, val);
 }
 
+/* A byte from the mouse; keyboard bytes that arrive meanwhile are
+ * skipped. 0 if nothing came. */
 static uint8_t mouse_read(void) {
-	mouse_wait(0);
-	return inb(0x60);
+	for (uint32_t timeout = 200000; timeout; timeout--) {
+		uint8_t status = inb(0x64);
+		if (!(status & 1)) continue;
+		uint8_t data = inb(0x60);
+		if (status & 0x20) return data;     /* from the auxiliary port */
+	}
+	return 0;
+}
+
+/* Sends a command and waits for its acknowledge (0xFA) */
+static int mouse_command(uint8_t value) {
+	for (int attempt = 0; attempt < 3; attempt++) {
+		mouse_write(value);
+		uint8_t answer = mouse_read();
+		if (answer == 0xFA) return 1;
+		if (answer != 0xFE) return 0;       /* 0xFE: resend */
+	}
+	return 0;
+}
+
+static void mouse_flush(void) {
+	for (int i = 0; i < 32 && (inb(0x64) & 1); i++) (void)inb(0x60);
+}
+
+/* The sample-rate "knock" that unlocks a wheel; returns the new ID */
+static uint8_t mouse_knock(uint8_t a, uint8_t b, uint8_t c) {
+	const uint8_t rates[3] = { a, b, c };
+	for (int i = 0; i < 3; i++) {
+		if (!mouse_command(0xF3) || !mouse_command(rates[i])) return 0;
+	}
+	if (!mouse_command(0xF2)) return 0;    /* get device ID */
+	return mouse_read();
 }
 
 #define QUEUE_SIZE 32
@@ -144,22 +177,27 @@ void mouse_init(void) {
 	outb(0x60, status);
 
 	// 3. Set mouse default values
-	mouse_write(0xF6);
-	mouse_read(); // ACK
+	mouse_flush();
+	mouse_command(0xF6);
 
-	// 4. Ask for the scroll wheel: the IntelliMouse "knock" is setting the
-	//    sample rate to 200, 100, 80; the mouse then reports ID 3
-	static const uint8_t knock[3] = { 200, 100, 80 };
-	for (int i = 0; i < 3; i++) {
-		mouse_write(0xF3); mouse_read();
-		mouse_write(knock[i]); mouse_read();
+	// 4. Ask for the scroll wheel. The IntelliMouse "knock" (sample rates
+	//    200, 100, 80) makes a wheel mouse report ID 3; the Explorer knock
+	//    (200, 200, 80) after it gives ID 4. Both then send 4-byte packets
+	//    with the wheel in the low four bits of the last byte.
+	uint8_t id = mouse_knock(200, 100, 80);
+	if (id == 3) {
+		uint8_t ex = mouse_knock(200, 200, 80);
+		if (ex == 4) id = 4;
 	}
-	mouse_write(0xF2); mouse_read();          /* get ID (ACK, then ID) */
-	if (mouse_read() == 3) g_packet_size = 4;
+	if (id == 3 || id == 4) g_packet_size = 4;
+	mouse_command(0xF3);                      /* back to a normal rate */
+	mouse_command(100);
+	debug_log("mouse: id ");
+	debug_log_decimal(id);
+	debug_log(g_packet_size == 4 ? ", scroll wheel\n" : ", no scroll wheel\n");
 
 	// 5. Enable data reporting
-	mouse_write(0xF4);
-	mouse_read(); // ACK
+	mouse_command(0xF4);
 
 	g_initialized = 1;
 	irq_install(12, mouse_irq);

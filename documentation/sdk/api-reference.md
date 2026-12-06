@@ -2,7 +2,7 @@
 
 Everything a program can do, as declared in `sdk/include/ritos.h` (friendly
 functions) and `sdk/include/ritos_api.h` (the system interface table and
-constants). API version: **4**.
+constants). API version: **5**.
 
 Return values: functions returning `int` give 1 (or a count, an id) on
 success and 0 or a negative number on failure, unless stated otherwise.
@@ -11,6 +11,7 @@ success and 0 or a negative number on failure, unless stated otherwise.
   [Files](#files) · [Windows and controls](#windows-and-controls) ·
   [Drawing](#drawing) · [Events](#events) · [Keys](#keys) ·
   [System information](#system-information) · [Wallpapers](#wallpapers) ·
+  [Theme, clipboard and display](#theme-clipboard-and-display) ·
   [The interface table](#the-interface-table)
 
 ## Program
@@ -143,6 +144,7 @@ typedef struct ritos_event {
 | `RITOS_EVENT_RESIZE` | 8 | `x`, `y`: client size; `key` 1 if maximized |
 | `RITOS_EVENT_CLOSE` | 9 | close button, window menu, or taskbar *Close* |
 | `RITOS_EVENT_MOUSE_WHEEL` | 12 | `x`, `y` client position, `key` notches (signed, + = down) |
+| `RITOS_EVENT_SETTINGS_CHANGED` | 13 | the theme, the screen size or the wallpaper changed |
 | `UI_EVENT_CLICK` | 32 | `x` control |
 | `UI_EVENT_CHANGE` | 33 | `x` control, `y` value (text controls: new length) |
 | `UI_EVENT_SUBMIT` | 34 | `x` control, `y` value |
@@ -153,8 +155,7 @@ typedef struct ritos_event {
 
 Programs that draw raw windows (see [the interface table](#the-interface-table))
 also get `RITOS_EVENT_MOUSE_MOVE 1`, `MOUSE_DOWN 2`, `MOUSE_UP 3`,
-`MOUSE_LEAVE 4`; the desktop gets `WINDOWS_CHANGED 10`, `DISMISS 11` and
-`SETTINGS_CHANGED 13`.
+`MOUSE_LEAVE 4`; the desktop gets `WINDOWS_CHANGED 10` and `DISMISS 11`.
 
 ## Keys
 
@@ -171,6 +172,11 @@ Printable keys arrive as their ASCII code. Others:
 | `RITOS_KEY_PAGE_UP`, `PAGE_DOWN` | 0x10, 0x11 |
 | `RITOS_KEY_DELETE` | 0x7F |
 | `RITOS_KEY_CTRL('a')` … `RITOS_KEY_CTRL('z')` | 0x81 … 0x9A |
+| `RITOS_KEY_SUPER` | 0x12 (the Windows key; the desktop uses it for the start menu) |
+| `RITOS_KEY_SHIFT` | flag 0x1000, added to arrows, Home, End, Page Up/Down while Shift is held |
+
+Text boxes and text areas handle Ctrl+A (select all), Ctrl+C, Ctrl+X and
+Ctrl+V themselves; other Ctrl combinations reach the program.
 
 ## System information
 
@@ -214,6 +220,31 @@ typedef struct ritos_menu_item {
 
 To keep the choice after a restart, write `wallpaper=N` to
 `/users/<user>/configuration/appearance.txt`, as Settings does.
+
+## Theme, clipboard and display
+
+| Function | Description |
+|---|---|
+| `int rt_dark_mode(void)` | 1 in dark mode |
+| `void rt_set_dark_mode(int dark)` | switch the whole system (also in Settings and Quick settings) |
+| `int rt_clipboard_set(const char* text, int length)` | put text on the clipboard |
+| `int rt_clipboard_get(char* out, int max)` | copy it out (ends in 0); returns its full length |
+| `int rt_display_modes(ritos_display_mode* out, int max)` | screen sizes the display offers |
+| `int rt_display(ritos_display_mode* out)` | the current size and scale |
+| `int rt_set_display(int width, int height, int scale)` | change them; scale is 100, 125, 150, 175 or 200 percent |
+
+When the theme or the screen changes every window gets
+`RITOS_EVENT_SETTINGS_CHANGED`. The toolkit redraws controls by itself;
+programs redraw what they paint in canvases, choosing colours with
+`rt_dark_mode()`. After a screen change windows are moved to fit the new
+size (resizable ones shrink if needed and get `RITOS_EVENT_RESIZE`).
+
+```c
+typedef struct ritos_display_mode {
+    int width, height;     /* the physical screen */
+    int scale;             /* percent; programs see width*100/scale x height*100/scale */
+} ritos_display_mode;
+```
 
 ## The interface table
 

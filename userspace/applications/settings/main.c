@@ -19,7 +19,7 @@
 #endif
 #define APPEARANCE_FILE "/users/" RITOS_USER_NAME "/configuration/appearance.txt"
 
-enum { PAGE_PERSONAL, PAGE_SYSTEM, PAGE_ABOUT, PAGES };
+enum { PAGE_PERSONAL, PAGE_DISPLAY, PAGE_SYSTEM, PAGE_ABOUT, PAGES };
 
 static int g_win, g_nav;
 static int g_page_controls[PAGES][48];
@@ -31,6 +31,18 @@ static int g_thumbs[MAX_WALLPAPERS], g_thumb_labels[MAX_WALLPAPERS];
 static int g_wallpapers = 0;
 static int g_preview;
 static uint32_t* g_preview_pixels;
+
+/* Personalization: colours */
+static int g_dark_toggle;
+
+/* Display */
+#define MAX_MODES 16
+static const int g_scales[5] = { 100, 125, 150, 175, 200 };
+static int g_modes_list, g_scale_buttons[5], g_apply, g_display_now;
+static ritos_display_mode g_modes[MAX_MODES];
+static int g_mode_count = 0, g_pick_scale = 100;
+static ritos_display_mode g_previous;      /* to go back to */
+static int g_keep_dialog = -1;
 
 /* System */
 static int g_mem_bar, g_mem_text, g_cpu_text, g_uptime_text, g_restart, g_shutdown;
@@ -106,6 +118,82 @@ static void build_personal(void) {
 	}
 	free(pixels);
 	show_wallpaper(rt_wallpaper());
+
+	int y = 292 + ((g_wallpapers + 2) / 3) * (THUMB_H + 44) + 4;
+	label(p, PAGE_X, y, 300, 22, "Colours", UI_TEXT_STRONG);
+	g_dark_toggle = add(p, ui_toggle(g_win, PAGE_X, y + 30, 300, 28, "Dark mode"));
+	ui_set_value(g_win, g_dark_toggle, rt_dark_mode());
+}
+
+/* ── Display ──────────────────────────────────────────────────────────── */
+
+static void show_display(void) {
+	ritos_display_mode now;
+	rt_display(&now);
+	ui_list_clear(g_win, g_modes_list);
+	g_mode_count = rt_display_modes(g_modes, MAX_MODES);
+	int current = -1;
+	for (int i = 0; i < g_mode_count; i++) {
+		char text[48];
+		rt_format(text, sizeof(text), "%d × %d", g_modes[i].width, g_modes[i].height);
+		int is_now = g_modes[i].width == now.width && g_modes[i].height == now.height;
+		ui_list_add(g_win, g_modes_list, text, is_now ? "Current" : (i == 0 ? "Largest" : ""), UI_ICON_DESKTOP);
+		if (is_now) current = i;
+	}
+	ui_set_value(g_win, g_modes_list, current);
+	g_pick_scale = now.scale;
+	for (int i = 0; i < 5; i++)
+		ui_style(g_win, g_scale_buttons[i], g_scales[i] == g_pick_scale ? UI_STYLE_ACCENT : 0);
+	char text[96];
+	rt_format(text, sizeof(text), "Now: %d × %d at %d%%, programs see %d × %d", now.width, now.height,
+	          now.scale, now.width * 100 / now.scale, now.height * 100 / now.scale);
+	ui_set_text(g_win, g_display_now, text);
+}
+
+static void build_display(void) {
+	int p = PAGE_DISPLAY;
+	label(p, PAGE_X, 20, 400, 32, "Display", UI_TEXT_TITLE);
+
+	card(p, PAGE_X, 70, W - PAGE_X - 20, 236);
+	label(p, PAGE_X + 20, 84, 300, 24, "Screen resolution", UI_TEXT_SUBTITLE);
+	g_modes_list = add(p, ui_list(g_win, PAGE_X + 12, 114, W - PAGE_X - 44, 184));
+	ui_anchor(g_win, g_modes_list, UI_ANCHOR_LEFT | UI_ANCHOR_TOP | UI_ANCHOR_RIGHT);
+
+	card(p, PAGE_X, 318, W - PAGE_X - 20, 104);
+	label(p, PAGE_X + 20, 332, 300, 24, "Scale", UI_TEXT_SUBTITLE);
+	label(p, PAGE_X + 140, 336, W - PAGE_X - 180, 20, "Makes text and windows bigger",
+	      UI_TEXT_SECONDARY | UI_TEXT_CAPTION);
+	for (int i = 0; i < 5; i++) {
+		char text[8];
+		rt_format(text, sizeof(text), "%d%%", g_scales[i]);
+		g_scale_buttons[i] = add(p, ui_button(g_win, PAGE_X + 20 + i * 84, 368, 76, 34, text));
+	}
+
+	g_apply = add(p, ui_button(g_win, PAGE_X, 438, 120, 34, "Apply"));
+	ui_style(g_win, g_apply, UI_STYLE_ACCENT);
+	g_display_now = label(p, PAGE_X + 136, 446, W - PAGE_X - 156, 20, "", UI_TEXT_SECONDARY | UI_TEXT_CAPTION);
+}
+
+static void apply_display(void) {
+	int i = ui_value(g_win, g_modes_list);
+	ritos_display_mode now;
+	rt_display(&now);
+	int w = (i >= 0 && i < g_mode_count) ? g_modes[i].width : now.width;
+	int h = (i >= 0 && i < g_mode_count) ? g_modes[i].height : now.height;
+	if (w == now.width && h == now.height && g_pick_scale == now.scale) return;
+	/* The interface at that scale must still fit a usable screen */
+	if (w * 100 / g_pick_scale < 800 || h * 100 / g_pick_scale < 560) {
+		ui_dialog(g_win, "Display", "That scale makes the screen too small to use at this resolution.", "OK");
+		return;
+	}
+	g_previous = now;
+	if (!rt_set_display(w, h, g_pick_scale)) {
+		ui_dialog(g_win, "Display", "The display could not switch to that mode.", "OK");
+		show_display();
+		return;
+	}
+	show_display();
+	g_keep_dialog = ui_dialog(g_win, "Display", "Keep these display settings?", "Keep|Revert");
 }
 
 /* ── System ───────────────────────────────────────────────────────────── */
@@ -180,6 +268,7 @@ static void build_about(void) {
 
 static void show_page(int page) {
 	g_current = page;
+	if (page == PAGE_DISPLAY) show_display();
 	for (int p = 0; p < PAGES; p++)
 		for (int i = 0; i < g_page_count[p]; i++) ui_show(g_win, g_page_controls[p][i], p == page);
 	if (page == PAGE_SYSTEM) update_system();
@@ -193,11 +282,13 @@ int main(void) {
 	ui_style(g_win, g_nav, UI_STYLE_NAV);
 	ui_anchor(g_win, g_nav, UI_ANCHOR_LEFT | UI_ANCHOR_TOP | UI_ANCHOR_BOTTOM);
 	ui_list_add(g_win, g_nav, "Personalization", 0, UI_ICON_PALETTE);
+	ui_list_add(g_win, g_nav, "Display", 0, UI_ICON_DESKTOP);
 	ui_list_add(g_win, g_nav, "System", 0, UI_ICON_SYSTEM);
 	ui_list_add(g_win, g_nav, "About", 0, UI_ICON_INFO);
 	ui_set_value(g_win, g_nav, PAGE_PERSONAL);
 
 	build_personal();
+	build_display();
 	build_system();
 	build_about();
 
@@ -205,6 +296,7 @@ int main(void) {
 	int start = PAGE_PERSONAL;
 	if (rt_argument(argument, sizeof(argument))) {
 		if (!strcmp(argument, "system")) start = PAGE_SYSTEM;
+		else if (!strcmp(argument, "display")) start = PAGE_DISPLAY;
 		else if (!strcmp(argument, "about")) start = PAGE_ABOUT;
 	}
 	ui_set_value(g_win, g_nav, start);
@@ -217,6 +309,12 @@ int main(void) {
 		if (!got) continue;
 		if (e.type == RITOS_EVENT_CLOSE) break;
 		if (e.type == UI_EVENT_CHANGE && e.x == g_nav && e.y >= 0) show_page(e.y);
+		if (e.type == UI_EVENT_CHANGE && e.x == g_dark_toggle) rt_set_dark_mode(e.y);
+		if (e.type == RITOS_EVENT_SETTINGS_CHANGED) {
+			/* the theme may have been switched elsewhere (quick settings) */
+			ui_set_value(g_win, g_dark_toggle, rt_dark_mode());
+			if (g_current == PAGE_DISPLAY) show_display();
+		}
 		if (e.type == UI_EVENT_CLICK) {
 			for (int i = 0; i < g_wallpapers; i++)
 				if (e.x == g_thumbs[i]) {
@@ -224,6 +322,13 @@ int main(void) {
 					save_wallpaper(i);
 					show_wallpaper(i);
 				}
+			for (int i = 0; i < 5; i++)
+				if (e.x == g_scale_buttons[i]) {
+					g_pick_scale = g_scales[i];
+					for (int k = 0; k < 5; k++)
+						ui_style(g_win, g_scale_buttons[k], k == i ? UI_STYLE_ACCENT : 0);
+				}
+			if (e.x == g_apply) apply_display();
 			if (e.x == g_restart) {
 				g_pending = 1;
 				ui_dialog(g_win, "Restart", "Restart the computer now?", "Restart|Cancel");
@@ -231,6 +336,14 @@ int main(void) {
 				g_pending = 2;
 				ui_dialog(g_win, "Shut down", "Turn off the computer now?", "Shut down|Cancel");
 			}
+		}
+		if (e.type == UI_EVENT_DIALOG && e.y == g_keep_dialog) {
+			g_keep_dialog = -1;
+			if (e.x != 0) {                      /* Revert, or closed */
+				rt_set_display(g_previous.width, g_previous.height, g_previous.scale);
+				show_display();
+			}
+			continue;
 		}
 		if (e.type == UI_EVENT_DIALOG && e.x == 0) {
 			if (g_pending == 1) rt_reboot();

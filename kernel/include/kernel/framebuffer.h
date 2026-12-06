@@ -120,6 +120,19 @@ void fb_set_cursor_pos(int x, int y);
  * controller exposes in VRAM (>=2 enables flipping) and may update the
  * pitch; flip moves the scanout origin to the given y offset in pixels. */
 int  fb_hw_flip_setup(uint64_t phys_addr, int w, int h, int bpp, uint32_t* pitch_io);
+/* Sizes the display controller can show, and its video memory (0 unknown) */
+int      fb_hw_list_modes(uint16_t (*out)[2], int max);
+uint32_t fb_hw_video_memory(void);
+
+/* Display mode: physical size and interface scale in percent. Drawing
+ * always uses the logical size (fb_get_width/height). */
+int  fb_display_modes(int* widths, int* heights, int max);
+void fb_display_get(int* width, int* height, int* scale);
+int  fb_display_set(int width, int height, int scale);
+
+/* On small machines (little RAM) the wallpaper is not kept pre-scaled */
+void fb_set_low_memory(int low);
+int  fb_low_memory(void);
 void fb_hw_flip(int y_offset);
 
 /* ─── Colour helpers ─────────────────────────────────────────────────── */

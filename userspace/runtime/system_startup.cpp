@@ -29,7 +29,18 @@ static const char* const SHELL_PATH = "/system/shell/desktop.rbx";
 static const int      MAX_QUICK_RESTARTS = 5;
 static const uint32_t RESTART_WINDOW_MS  = 30000;
 
+static volatile int g_shell_pid = -1;
+static volatile int g_shell_restart_requested = 0;
+
 extern "C" {
+	/* The desktop is started again on purpose (the screen changed size):
+	 * this does not count as a failure */
+	void shell_restart(void) {
+		if (g_shell_pid <= 0) return;
+		g_shell_restart_requested = 1;
+		process_terminate(g_shell_pid);
+	}
+
 	void ritos_init_framework() {
 		ritos::init();
 	}
@@ -58,12 +69,19 @@ extern "C" {
 			debug_log(SHELL_PATH);
 			debug_log("\n");
 			int pid = process_spawn(SHELL_PATH, 0);
+			g_shell_pid = pid;
 			if (pid < 0) {
 				kernel_panic("The desktop could not be started",
 				             "The shell program is missing or damaged.");
 			}
 
-			while (process_is_alive(pid)) scheduler_sleep_ms(100);
+			while (process_is_alive(pid)) scheduler_sleep_ms(50);
+			if (g_shell_restart_requested) {
+				g_shell_restart_requested = 0;
+				keyboard_discard_pending();
+				mouse_discard_pending();
+				continue;
+			}
 
 			uint32_t now = timer_milliseconds();
 			if (now - window_start > RESTART_WINDOW_MS) {

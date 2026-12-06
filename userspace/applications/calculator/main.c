@@ -275,10 +275,9 @@ int main(void) {
 				ui_style(g_win, id, UI_STYLE_ACCENT | UI_TEXT_SUBTITLE);
 			} else if (k->kind == K_DIGIT || k->kind == K_POINT || k->kind == K_NEGATE) {
 				ui_style(g_win, id, UI_TEXT_SUBTITLE);
-				ui_set(g_win, id, UI_PROP_COLOR, (int)0xFFFFFFFFu);
 			} else {
-				ui_style(g_win, id, k->kind == K_OP ? UI_TEXT_SUBTITLE : UI_TEXT_BODY);
-				ui_set(g_win, id, UI_PROP_COLOR, (int)0xFFF6F6F6u);
+				/* functions and operators: the secondary button face */
+				ui_style(g_win, id, UI_STYLE_ALT | (k->kind == K_OP ? UI_TEXT_SUBTITLE : UI_TEXT_BODY));
 			}
 		}
 	refresh();

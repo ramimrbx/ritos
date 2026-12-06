@@ -155,6 +155,7 @@ extern "C" rbx_module* rbx_module_init(const RitOS_API* api, const Desktop_Inter
 
     mod.draw = [](void* inst) {
         const Desktop_Interface* d = static_cast<const Desktop_Interface*>(inst);
+        fluent::sync_theme();
 
         if (!g_api->fb_is_available()) {
             /* VGA fallback: simple list */
@@ -221,8 +222,8 @@ extern "C" rbx_module* rbx_module_init(const RitOS_API* api, const Desktop_Inter
 
         /* Footer: user row + restart/power */
         fluent::rect(x + 1, foot_y, w - 2, 1, fluent::STROKE);
-        fluent::rect(x + 1, foot_y + 1, w - 2, FOOT_H - 9, 0xFFEFEFEFu);
-        fluent::rect(x + 1, foot_y + FOOT_H - 9, w - 2, 1, 0xFFEFEFEFu);
+        fluent::rect(x + 1, foot_y + 1, w - 2, FOOT_H - 9, fluent::FOOTER);
+        fluent::rect(x + 1, foot_y + FOOT_H - 9, w - 2, 1, fluent::FOOTER);
 
         /* avatar circle + username */
         int ay = foot_y + FOOT_H / 2 - 1;
@@ -238,8 +239,8 @@ extern "C" rbx_module* rbx_module_init(const RitOS_API* api, const Desktop_Inter
         bool hov_rs = (mx >= rsx && mx < rsx + 36 && my >= foot_y + 8 && my < foot_y + 44);
         if (hov_rs) fluent::rrect(rsx, foot_y + 8, 36, 36, 5, fluent::HOVER);
         if (hov_pw) fluent::rrect(pwx, foot_y + 8, 36, 36, 5, fluent::HOVER);
-        uint32_t rs_bg = hov_rs ? fluent::HOVER : 0xFFEFEFEFu;
-        uint32_t pw_bg = hov_pw ? fluent::HOVER : 0xFFEFEFEFu;
+        uint32_t rs_bg = hov_rs ? fluent::HOVER : fluent::FOOTER;
+        uint32_t pw_bg = hov_pw ? fluent::HOVER : fluent::FOOTER;
         fluent::glyph_restart(rsx + 10, foot_y + 18, 16, fluent::TEXT, rs_bg);
         fluent::glyph_power(pwx + 10, foot_y + 18, 16, fluent::TEXT, pw_bg);
     };

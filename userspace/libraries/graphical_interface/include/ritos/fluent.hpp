@@ -12,31 +12,73 @@
 
 namespace fluent {
 
-/* ── Design tokens (Windows 11 light theme) ───────────────────────────── */
-constexpr uint32_t MICA        = 0xFFF3F3F3u;  /* window / titlebar surface  */
-constexpr uint32_t CARD        = 0xFFFFFFFFu;  /* content surface            */
-constexpr uint32_t CARD_ALT    = 0xFFFAFAFAu;  /* secondary surface          */
-constexpr uint32_t STROKE      = 0xFFE5E5E5u;  /* card stroke                */
-constexpr uint32_t BORDER      = 0xFFC9C9C9u;  /* window border              */
-constexpr uint32_t BORDER_DIM  = 0xFFDDDDDDu;
-constexpr uint32_t TEXT        = 0xFF1B1B1Bu;
-constexpr uint32_t TEXT_SEC    = 0xFF5D5D5Du;
-constexpr uint32_t TEXT_DIS    = 0xFFA0A0A0u;
-constexpr uint32_t TEXT_WHITE  = 0xFFFFFFFFu;
-constexpr uint32_t ACCENT      = 0xFF0067C0u;  /* Win11 blue                 */
-constexpr uint32_t ACCENT_HOV  = 0xFF1975C5u;
-constexpr uint32_t ACCENT_SOFT = 0xFFCCE4F7u;  /* selection fill             */
-constexpr uint32_t HOVER       = 0xFFEAEAEAu;
-constexpr uint32_t PRESSED     = 0xFFE0E0E0u;
+/* ── Design tokens ────────────────────────────────────────────────────── *
+ * Colours follow the system theme: call fluent::sync_theme() (it asks the
+ * system) at the start of drawing. Each module keeps its own copy. */
+static uint32_t MICA        = 0xFFF3F3F3u;  /* window / titlebar surface  */
+static uint32_t CARD        = 0xFFFFFFFFu;  /* content surface            */
+static uint32_t CARD_ALT    = 0xFFFAFAFAu;  /* secondary surface          */
+static uint32_t STROKE      = 0xFFE5E5E5u;  /* card stroke                */
+static uint32_t BORDER      = 0xFFC9C9C9u;  /* window border              */
+static uint32_t BORDER_DIM  = 0xFFDDDDDDu;
+static uint32_t TEXT        = 0xFF1B1B1Bu;
+static uint32_t TEXT_SEC    = 0xFF5D5D5Du;
+static uint32_t TEXT_DIS    = 0xFFA0A0A0u;
+static uint32_t TEXT_WHITE  = 0xFFFFFFFFu;
+static uint32_t ACCENT      = 0xFF0067C0u;  /* Win11 blue                 */
+static uint32_t ACCENT_HOV  = 0xFF1975C5u;
+static uint32_t ACCENT_SOFT = 0xFFCCE4F7u;  /* selection fill             */
+static uint32_t ON_ACCENT   = 0xFFFFFFFFu;  /* text on accent fills       */
+static uint32_t HOVER       = 0xFFEAEAEAu;
+static uint32_t PRESSED     = 0xFFE0E0E0u;
+static uint32_t FOOTER      = 0xFFEFEFEFu;  /* start menu footer          */
+static uint32_t POPUP_BG    = 0xFCF9F9F9u;  /* menus, tooltips            */
+static uint32_t POPUP_LINE  = 0x26000000u;
+static uint32_t TASKBAR_LINE = 0x30FFFFFFu;
+static uint32_t INDICATOR   = 0xFF8A8A8Au;  /* open-window pill            */
+static uint32_t ACTIVE_FILL = 0x28FFFFFFu;  /* active taskbar button       */
 constexpr uint32_t CLOSE_RED   = 0xFFC42B1Cu;
 constexpr uint32_t FOLDER_DARK = 0xFFE8A33Du;  /* folder back tab            */
 constexpr uint32_t FOLDER_MAIN = 0xFFFFCE4Au;  /* folder front               */
 constexpr uint32_t DANGER      = 0xFFD13438u;
+static uint32_t TASKBAR_BG  = 0xF0F3F3F3u;  /* acrylic-ish over wallpaper */
+static uint32_t MENU_BG     = 0xFAF9F9F9u;
+static int      DARK        = 0;
+
+inline void apply_theme(int dark) {
+    DARK = dark;
+    MICA        = dark ? 0xFF202020u : 0xFFF3F3F3u;
+    CARD        = dark ? 0xFF2B2B2Bu : 0xFFFFFFFFu;
+    CARD_ALT    = dark ? 0xFF2D2D2Du : 0xFFFAFAFAu;
+    STROKE      = dark ? 0xFF3A3A3Au : 0xFFE5E5E5u;
+    BORDER      = dark ? 0xFF444444u : 0xFFC9C9C9u;
+    BORDER_DIM  = dark ? 0xFF3A3A3Au : 0xFFDDDDDDu;
+    TEXT        = dark ? 0xFFFFFFFFu : 0xFF1B1B1Bu;
+    TEXT_SEC    = dark ? 0xFFC5C5C5u : 0xFF5D5D5Du;
+    TEXT_DIS    = dark ? 0xFF7A7A7Au : 0xFFA0A0A0u;
+    ACCENT      = dark ? 0xFF4CC2FFu : 0xFF0067C0u;
+    ACCENT_HOV  = dark ? 0xFF48B1E8u : 0xFF1975C5u;
+    ACCENT_SOFT = dark ? 0xFF1F3B52u : 0xFFCCE4F7u;
+    ON_ACCENT   = dark ? 0xFF000000u : 0xFFFFFFFFu;
+    HOVER       = dark ? 0x1AFFFFFFu : 0xFFEAEAEAu;
+    PRESSED     = dark ? 0x12FFFFFFu : 0xFFE0E0E0u;
+    FOOTER      = dark ? 0xFF262626u : 0xFFEFEFEFu;
+    POPUP_BG    = dark ? 0xFC2C2C2Cu : 0xFCF9F9F9u;
+    POPUP_LINE  = dark ? 0x40000000u : 0x26000000u;
+    TASKBAR_LINE = dark ? 0x18FFFFFFu : 0x30FFFFFFu;
+    INDICATOR   = dark ? 0xFF9A9A9Au : 0xFF8A8A8Au;
+    ACTIVE_FILL = dark ? 0x14FFFFFFu : 0x28FFFFFFu;
+    TASKBAR_BG  = dark ? 0xF01C1C1Cu : 0xF0F3F3F3u;
+    MENU_BG     = dark ? 0xFA242424u : 0xFAF9F9F9u;
+}
+
+/* Follow the system theme (version 5 systems) */
+inline void sync_theme() {
+    if (rit::System::api_version() >= 5) apply_theme(rit::System::theme_get());
+}
 
 /* Taskbar / shell */
 constexpr int      TASKBAR_H   = 48;
-constexpr uint32_t TASKBAR_BG  = 0xF0F3F3F3u;  /* acrylic-ish over wallpaper */
-constexpr uint32_t MENU_BG     = 0xFAF9F9F9u;
 
 /* Window chrome */
 constexpr int TITLEBAR_PX = 32;   /* titlebar height in pixels  */

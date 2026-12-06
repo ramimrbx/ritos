@@ -44,19 +44,30 @@ static const char g_shifted[128] = {
 #define KEY_PAGE_DOWN  0x11
 #define KEY_DELETE     0x7F
 #define KEY_CTRL_BASE  0x80        /* Ctrl+A = 0x81 ... Ctrl+Z = 0x9A */
+#define KEY_SUPER      0x12        /* the Windows / Super key            */
+#define KEY_SHIFT_FLAG 0x1000      /* Shift held with a navigation key   */
+#define SC_LEFT_SUPER  0x5B        /* after E0                           */
+#define SC_RIGHT_SUPER 0x5C
 
 #define QUEUE_SIZE 64
 
-static volatile char     g_queue[QUEUE_SIZE];
+static volatile uint16_t g_queue[QUEUE_SIZE];
 static volatile uint32_t g_head = 0, g_tail = 0;
 static int g_shift = 0, g_caps = 0, g_extended = 0, g_control = 0;
+static int g_super_down = 0, g_super_alone = 0;
 static int g_installed = 0;
 
-static void queue_push(char c) {
+static void queue_push(uint16_t key) {
 	uint32_t next = (g_head + 1) % QUEUE_SIZE;
 	if (next == g_tail) return;            /* full: drop */
-	g_queue[g_head] = c;
+	g_queue[g_head] = key;
 	g_head = next;
+	g_super_alone = 0;                     /* Super was part of a combination */
+}
+
+/* Navigation keys carry the Shift flag, for selecting text */
+static void push_navigation(uint16_t key) {
+	queue_push((uint16_t)(g_shift ? (key | KEY_SHIFT_FLAG) : key));
 }
 
 static void handle_scancode(uint8_t sc) {
@@ -71,16 +82,33 @@ static void handle_scancode(uint8_t sc) {
 		return;
 	}
 	if (code == SC_CONTROL) { g_control = !released; return; }
+	/* Super opens the start menu when it is released on its own */
+	if (extended && (code == SC_LEFT_SUPER || code == SC_RIGHT_SUPER)) {
+		if (!released) {
+			if (!g_super_down) { g_super_down = 1; g_super_alone = 1; }
+		} else {
+			if (g_super_down && g_super_alone) {
+				queue_push(KEY_SUPER);
+			}
+			g_super_down = 0;
+			g_super_alone = 0;
+		}
+		return;
+	}
 	if (released) return;
 	if (code == SC_CAPS_LOCK) { g_caps = !g_caps; return; }
 
 	/* Navigation keys (also the keypad with Num Lock off) */
 	switch (code) {
-	case 0x47: queue_push((char)KEY_HOME); return;
-	case 0x4F: queue_push((char)KEY_END); return;
-	case 0x49: queue_push((char)KEY_PAGE_UP); return;
-	case 0x51: queue_push((char)KEY_PAGE_DOWN); return;
-	case 0x53: queue_push((char)KEY_DELETE); return;
+	case 0x47: push_navigation(KEY_HOME); return;
+	case 0x4F: push_navigation(KEY_END); return;
+	case 0x49: push_navigation(KEY_PAGE_UP); return;
+	case 0x51: push_navigation(KEY_PAGE_DOWN); return;
+	case 0x53: queue_push(KEY_DELETE); return;
+	case 0x4B: push_navigation(0x1C); return;      /* left  */
+	case 0x4D: push_navigation(0x1D); return;      /* right */
+	case 0x48: push_navigation(0x1E); return;      /* up    */
+	case 0x50: push_navigation(0x1F); return;      /* down  */
 	}
 
 	char c = g_shift ? g_shifted[code] : g_normal[code];
@@ -94,7 +122,7 @@ static void handle_scancode(uint8_t sc) {
 		char l = g_normal[code];
 		if (l >= 'a' && l <= 'z') c = (char)(KEY_CTRL_BASE + (l - 'a' + 1));
 	}
-	if (c) queue_push(c);
+	if (c) queue_push((uint8_t)c);
 }
 
 static void keyboard_irq(void) {
@@ -117,7 +145,7 @@ void keyboard_discard_pending(void) {
 	irq_restore(flag);
 }
 
-bool keyboard_poll(char* out_char) {
+bool keyboard_poll_key(uint32_t* out_key) {
 	if (!g_installed) {
 		/* Before interrupts are running: read the controller directly */
 		uint8_t status = inb(0x64);
@@ -127,10 +155,23 @@ bool keyboard_poll(char* out_char) {
 	int flag = irq_save();
 	bool got = false;
 	if (g_tail != g_head) {
-		*out_char = g_queue[g_tail];
+		*out_key = g_queue[g_tail];
 		g_tail = (g_tail + 1) % QUEUE_SIZE;
 		got = true;
 	}
 	irq_restore(flag);
 	return got;
+}
+
+/* Character interface for the text console: keys with flags or beyond
+ * one byte are skipped */
+bool keyboard_poll(char* out_char) {
+	uint32_t key;
+	while (keyboard_poll_key(&key)) {
+		if (key & KEY_SHIFT_FLAG) key &= ~(uint32_t)KEY_SHIFT_FLAG;
+		if (key > 0xFF || key == KEY_SUPER) continue;
+		*out_char = (char)key;
+		return true;
+	}
+	return false;
 }

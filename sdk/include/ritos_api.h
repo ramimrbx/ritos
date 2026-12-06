@@ -16,7 +16,7 @@ extern "C" {
  * Every field is one system call: its number is the field's position in
  * the table. Programs normally use the friendly functions in <ritos.h>
  * (the SDK header) instead of the table. */
-#define RITOS_API_VERSION 4
+#define RITOS_API_VERSION 5
 
 /* ── Windows (version 3) ─────────────────────────────────────────────────
  * Every program draws into its own window surface; the system compositor
@@ -125,6 +125,9 @@ typedef struct ritos_event {
 #define RITOS_KEY_PAGE_DOWN   0x11
 #define RITOS_KEY_DELETE      0x7F
 #define RITOS_KEY_CTRL(letter) (0x80 + ((letter) - 'a' + 1))  /* Ctrl+letter */
+#define RITOS_KEY_SUPER       0x12    /* Windows key (the desktop opens the start menu) */
+#define RITOS_KEY_SHIFT       0x1000  /* flag: Shift held with an arrow, Home, End,
+                                         Page Up or Page Down                   */
 
 /* ── UI toolkit (version 4) ─────────────────────────────────────────────── */
 
@@ -186,6 +189,7 @@ typedef struct ritos_event {
 #define UI_STYLE_DARK        0x2000  /* text area: terminal look          */
 #define UI_STYLE_COVER       0x4000  /* image: fill and crop              */
 #define UI_STYLE_DANGER      0x8000  /* button: red                       */
+#define UI_STYLE_ALT        0x10000  /* button: the darker secondary face */
 
 /* Anchors: which window edges a control keeps its distance to. LEFT|RIGHT
  * stretches the width, TOP|BOTTOM the height, when the window resizes. */
@@ -227,6 +231,14 @@ typedef struct ritos_process_info {
 	uint32_t memory_kb;     /* private memory in use */
 	int      windows;
 } ritos_process_info;
+
+/* A screen mode: physical size, and the scale (percent) the interface is
+ * drawn at. width x height * 100 / scale is the size programs see. */
+typedef struct ritos_display_mode {
+	int width;
+	int height;
+	int scale;            /* 100, 125, 150, 175 or 200 */
+} ritos_display_mode;
 
 typedef struct ritos_sysinfo {
 	uint32_t memory_total;  /* bytes */
@@ -434,6 +446,20 @@ struct RitOS_API {
 	 * always a new instance. The program reads it with program_argument. */
 	int  (*spawn_with)(const char* name_or_path, const char* argument);
 	int  (*program_argument)(char* out, int max);
+
+	/* ── Version 5: theme, clipboard, display ──────────────────────────── */
+	/* 0 light, 1 dark. Changing it redraws every window; all windows get
+	 * RITOS_EVENT_SETTINGS_CHANGED so programs can redraw what they draw. */
+	int  (*theme_get)(void);
+	void (*theme_set)(int dark);
+	/* The system clipboard (text). get returns the full length. */
+	int  (*clipboard_set)(const char* text, int length);
+	int  (*clipboard_get)(char* out, int max);
+	/* Screen sizes the display can show (scale 0), the current mode, and
+	 * changing it (width/height 0: keep the size, change only the scale) */
+	int  (*display_modes)(ritos_display_mode* out, int max);
+	int  (*display_get)(ritos_display_mode* out);
+	int  (*display_set)(int width, int height, int scale);
 };
 
 /* System font faces (Inter and JetBrains Mono, baked at build time) */

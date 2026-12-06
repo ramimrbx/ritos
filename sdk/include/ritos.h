@@ -217,6 +217,25 @@ static inline void gfx_text(const char* text, int x, int y, int font, uint32_t a
 static inline int  gfx_text_width(const char* text, int font) { return ritos->fb_text_width(text, font); }
 static inline int  gfx_font_height(int font) { return ritos->fb_font_height(font); }
 
+/* ── Theme, clipboard, display (API version 5) ───────────────────────── */
+
+/* 1 when the system is in dark mode. When it changes, every window gets
+ * RITOS_EVENT_SETTINGS_CHANGED: redraw canvases then. */
+static inline int  rt_dark_mode(void)          { return ritos->theme_get(); }
+static inline void rt_set_dark_mode(int dark)  { ritos->theme_set(dark); }
+
+/* Text clipboard shared by all programs (text boxes use it for Ctrl+C,
+ * Ctrl+X and Ctrl+V on their own) */
+static inline int rt_clipboard_set(const char* text, int length) { return ritos->clipboard_set(text, length); }
+/* Copies up to max-1 bytes and a 0; returns the clipboard's full length */
+static inline int rt_clipboard_get(char* out, int max) { return ritos->clipboard_get(out, max); }
+
+/* Screen sizes the display offers, the current mode and changing it.
+ * scale is the interface size in percent (100, 125, 150, 175, 200). */
+static inline int rt_display_modes(ritos_display_mode* out, int max) { return ritos->display_modes(out, max); }
+static inline int rt_display(ritos_display_mode* out) { return ritos->display_get(out); }
+static inline int rt_set_display(int width, int height, int scale) { return ritos->display_set(width, height, scale); }
+
 /* ── Wallpapers ───────────────────────────────────────────────────────── */
 
 static inline int  rt_wallpaper_count(void)     { return ritos->wallpaper_count(); }

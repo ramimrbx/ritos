@@ -99,7 +99,7 @@ void fb_hw_flip(int y_offset) {
 /* Sizes tried, best first, when no size was asked for */
 static const uint16_t g_sizes[][2] = {
     { 1920, 1080 }, { 1680, 1050 }, { 1600, 900 }, { 1440, 900 },
-    { 1368, 768 }, { 1280, 800 }, { 1280, 720 }, { 1024, 768 },
+    { 1368, 768 }, { 1280, 800 }, { 1280, 720 }, { 1024, 768 }, { 800, 600 },
 };
 
 int fb_hw_set_mode(uint32_t want_w, uint32_t want_h, uint32_t* w, uint32_t* h,
@@ -179,4 +179,38 @@ int fb_hw_set_mode(uint32_t want_w, uint32_t want_h, uint32_t* w, uint32_t* h,
     debug_log_decimal(nw); debug_log("x"); debug_log_decimal(nh); debug_log("\n");
     *w = nw; *h = nh; *pitch = nw * 4u; *bpp = 32;
     return 1;
+}
+
+static uint32_t g_max_w = 0, g_max_h = 0, g_vram = 0;
+
+static void read_limits(void) {
+    if (g_max_w) return;
+    uint16_t id = dispi_read(DISPI_INDEX_ID);
+    if (id < DISPI_ID_MIN || id > DISPI_ID_MAX) return;
+    g_vram = (uint32_t)dispi_read(DISPI_INDEX_VRAM_64K) * 64u * 1024u;
+    uint16_t enable = dispi_read(DISPI_INDEX_ENABLE);
+    dispi_write(DISPI_INDEX_ENABLE, (uint16_t)(enable | DISPI_GETCAPS));
+    g_max_w = dispi_read(DISPI_INDEX_XRES);
+    g_max_h = dispi_read(DISPI_INDEX_YRES);
+    dispi_write(DISPI_INDEX_ENABLE, enable);
+    if (g_max_w < 640 || g_max_h < 480) { g_max_w = 1920; g_max_h = 1080; }
+}
+
+uint32_t fb_hw_video_memory(void) {
+    read_limits();
+    return g_vram;
+}
+
+int fb_hw_list_modes(uint16_t (*out)[2], int max) {
+    read_limits();
+    if (!g_max_w) return 0;
+    int n = 0;
+    for (unsigned i = 0; i < sizeof(g_sizes) / sizeof(g_sizes[0]) && n < max; i++) {
+        uint32_t w = g_sizes[i][0], h = g_sizes[i][1];
+        if (w > g_max_w || h > g_max_h || (g_vram && w * h * 4u > g_vram)) continue;
+        out[n][0] = (uint16_t)w;
+        out[n][1] = (uint16_t)h;
+        n++;
+    }
+    return n;
 }

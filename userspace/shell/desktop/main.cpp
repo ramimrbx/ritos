@@ -103,6 +103,13 @@ static rbx_module* g_taskbar   = nullptr;
 static rbx_module* g_startmenu = nullptr;
 
 static bool     g_menu_open = false;
+
+/* Quick settings ("control center") above the taskbar's right end */
+static int      g_cc = -1;
+static bool     g_cc_open = false;
+static uint32_t g_cc_dismissed_at = 0;
+#define CC_W 360
+#define CC_H 268
 static uint32_t g_menu_dismissed_at = 0;   /* ms; see set_menu() */
 
 static int g_mouse_x = -1, g_mouse_y = -1; /* screen coordinates */
@@ -241,8 +248,12 @@ static void draw_menu() {
     g_api->window_present(g_menu, 0, 0, 0, 0);
 }
 
+static void set_control_center(bool open);
+static void clock_tooltip(char* line1, char* line2, int max);
+
 static void set_menu(bool open) {
     if (open == g_menu_open) return;
+    if (open) set_control_center(false);
     /* The click that dismissed the menu (on the start button) must not
      * open it again right away */
     if (open && g_api->uptime_ms() - g_menu_dismissed_at < 150) return;
@@ -275,6 +286,145 @@ static const unsigned int* di_get_window_icon(int i) {
     return (i >= 0 && i < g_task_count) ? (const unsigned int*)g_task_icons[i] : nullptr;
 }
 
+/* ── Quick settings ───────────────────────────────────────────────────── */
+
+static int cc_x() { return g_sw - CC_W - 12; }
+static int cc_y() { return g_sh - fluent::TASKBAR_H - CC_H - 12; }
+
+/* Tiles: two rows of three */
+enum { CC_DARK, CC_DISPLAY, CC_PERSONAL, CC_FILES, CC_MONITOR, CC_SETTINGS, CC_TILES };
+static const char* const g_cc_names[CC_TILES] = {
+    "Dark mode", "Display", "Personalize", "Files", "Monitor", "Settings" };
+#define CC_TILE_W 104
+#define CC_TILE_H 72
+#define CC_PAD    16
+#define CC_GAP    12
+#define CC_FOOT_H 52
+
+static int cc_tile_at(int x, int y) {
+    for (int i = 0; i < CC_TILES; i++) {
+        int tx = CC_PAD + (i % 3) * (CC_TILE_W + CC_GAP);
+        int ty = CC_PAD + 28 + (i / 3) * (CC_TILE_H + CC_GAP);
+        if (x >= tx && x < tx + CC_TILE_W && y >= ty && y < ty + CC_TILE_H) return i;
+    }
+    return -1;
+}
+
+static bool dark_mode() { return g_api->version >= 5 && g_api->theme_get(); }
+
+/* Small line glyphs for the tiles */
+static void cc_glyph(int i, int cx, int cy, uint32_t c) {
+    switch (i) {
+    case CC_DARK:                                     /* crescent moon */
+        g_api->fb_fill_circle(cx, cy, 9, c);
+        g_api->fb_fill_circle(cx + 5, cy - 4, 8, 0);
+        break;
+    case CC_DISPLAY:                                  /* monitor */
+        g_api->fb_stroke_rounded_rect(cx - 11, cy - 9, 22, 15, 2, c);
+        g_api->fb_fill_rect(cx - 1, cy + 6, 2, 4, c);
+        g_api->fb_fill_rect(cx - 6, cy + 10, 12, 2, c);
+        break;
+    case CC_PERSONAL:                                 /* brush tip */
+        g_api->fb_draw_line(cx - 8, cy + 8, cx + 7, cy - 7, 3, c);
+        g_api->fb_fill_circle(cx - 8, cy + 8, 3, c);
+        break;
+    case CC_FILES:                                    /* folder */
+        g_api->fb_fill_rounded_rect(cx - 11, cy - 8, 9, 5, 1, c);
+        g_api->fb_stroke_rounded_rect(cx - 11, cy - 5, 22, 14, 2, c);
+        break;
+    case CC_MONITOR:                                  /* activity line */
+        g_api->fb_draw_line(cx - 11, cy + 2, cx - 5, cy + 2, 2, c);
+        g_api->fb_draw_line(cx - 5, cy + 2, cx - 1, cy - 8, 2, c);
+        g_api->fb_draw_line(cx - 1, cy - 8, cx + 4, cy + 8, 2, c);
+        g_api->fb_draw_line(cx + 4, cy + 8, cx + 7, cy, 2, c);
+        g_api->fb_draw_line(cx + 7, cy, cx + 11, cy, 2, c);
+        break;
+    case CC_SETTINGS:                                 /* gear */
+        for (int k = 0; k < 8; k++) {
+            static const int dx[8] = { 0, 7, 10, 7, 0, -7, -10, -7 };
+            static const int dy[8] = { -10, -7, 0, 7, 10, 7, 0, -7 };
+            g_api->fb_fill_circle(cx + dx[k], cy + dy[k], 3, c);
+        }
+        g_api->fb_fill_circle(cx, cy, 8, c);
+        g_api->fb_fill_circle(cx, cy, 3, 0);
+        break;
+    }
+}
+
+static void draw_control_center() {
+    if (g_cc < 0 || !g_cc_open) return;
+    fluent::sync_theme();
+    clear_window(g_cc);
+    g_api->window_begin_paint(g_cc, cc_x(), cc_y());
+    int x0 = cc_x(), y0 = cc_y();
+    fluent::rrect(x0, y0, CC_W, CC_H, 8, fluent::MENU_BG);
+    fluent::stroke(x0, y0, CC_W, CC_H, 8, fluent::POPUP_LINE);
+    fluent::text("Quick settings", fluent::TEXT, x0 + CC_PAD, y0 + 14, fluent::FONT_BOLD);
+
+    bool dark = dark_mode();
+    for (int i = 0; i < CC_TILES; i++) {
+        int tx = x0 + CC_PAD + (i % 3) * (CC_TILE_W + CC_GAP);
+        int ty = y0 + CC_PAD + 28 + (i / 3) * (CC_TILE_H + CC_GAP);
+        bool on = i == CC_DARK && dark;
+        bool hov = g_mouse_x >= tx && g_mouse_x < tx + CC_TILE_W &&
+                   g_mouse_y >= ty && g_mouse_y < ty + CC_TILE_H;
+        uint32_t fill = on ? (hov ? fluent::ACCENT_HOV : fluent::ACCENT)
+                           : (hov ? fluent::HOVER : fluent::CARD_ALT);
+        fluent::rrect(tx, ty, CC_TILE_W, CC_TILE_H, 6, fill);
+        if (!on) fluent::stroke(tx, ty, CC_TILE_W, CC_TILE_H, 6, fluent::POPUP_LINE);
+        uint32_t ink = on ? fluent::ON_ACCENT : fluent::TEXT;
+        /* glyphs punch holes with colour 0: paint them over the fill */
+        int gx = tx + CC_TILE_W / 2, gy = ty + 24;
+        cc_glyph(i, gx, gy, ink);
+        if (i == CC_DARK) g_api->fb_fill_circle(gx + 5, gy - 4, 8, fill | 0xFF000000u);
+        if (i == CC_SETTINGS) g_api->fb_fill_circle(gx, gy, 3, fill | 0xFF000000u);
+        fluent::text_centered(g_cc_names[i], ink, tx, CC_TILE_W, ty + 46, fluent::FONT_SMALL);
+    }
+
+    /* Footer: date on the left, power buttons on the right */
+    int fy = y0 + CC_H - CC_FOOT_H;
+    fluent::rect(x0 + 1, fy, CC_W - 2, CC_FOOT_H - 8, fluent::FOOTER);
+    fluent::rrect(x0 + 1, fy + CC_FOOT_H - 16, CC_W - 2, 15, 7, fluent::FOOTER);
+    char line[64], line2[8];
+    clock_tooltip(line, line2, sizeof(line));
+    fluent::text(line, fluent::TEXT_SEC, x0 + CC_PAD, fy + 17, fluent::FONT_SMALL);
+    g_api->window_present(g_cc, 0, 0, 0, 0);
+}
+
+static void set_control_center(bool open) {
+    if (g_cc < 0 || open == g_cc_open) return;
+    if (open && g_api->uptime_ms() - g_cc_dismissed_at < 150) return;
+    if (open && g_menu_open) set_menu(false);
+    g_cc_open = open;
+    if (open) {
+        draw_control_center();
+        g_api->window_set_state(g_cc, RITOS_WINDOW_SHOW);
+    } else {
+        g_api->window_set_state(g_cc, RITOS_WINDOW_HIDE);
+    }
+    draw_panel();
+}
+
+static int  di_is_control_center_open()        { return g_cc_open ? 1 : 0; }
+static void di_set_control_center_open(int v)  { set_control_center(v != 0); }
+
+static void control_center_click(int sx, int sy) {
+    int i = cc_tile_at(sx - cc_x(), sy - cc_y());
+    if (i < 0) return;
+    switch (i) {
+    case CC_DARK:
+        if (g_api->version >= 5) g_api->theme_set(!dark_mode());
+        draw_control_center();
+        return;                          /* stays open */
+    case CC_DISPLAY:  g_api->spawn_with("Settings", "display"); break;
+    case CC_PERSONAL: g_api->spawn_with("Settings", "personalization"); break;
+    case CC_FILES:    g_api->spawn("File Manager"); break;
+    case CC_MONITOR:  g_api->spawn("System Monitor"); break;
+    case CC_SETTINGS: g_api->spawn("Settings"); break;
+    }
+    set_control_center(false);
+}
+
 static Desktop_Interface g_di = {
     .get_window_count    = di_get_window_count,
     .get_window_title    = di_get_window_title,
@@ -290,6 +440,8 @@ static Desktop_Interface g_di = {
     .get_mouse_px_x      = di_get_mouse_px_x,
     .get_mouse_px_y      = di_get_mouse_px_y,
     .get_window_icon     = di_get_window_icon,
+    .is_control_center_open  = di_is_control_center_open,
+    .set_control_center_open = di_set_control_center_open,
 };
 
 /* ── Taskbar geometry (same numbers as the taskbar module) ─────────────── */
@@ -341,16 +493,6 @@ static void append_number(char* dst, int max, int value) {
     append(dst, max, out);
 }
 
-/* Same number in Bengali digits */
-static void append_bengali_number(char* dst, int max, int value) {
-    static const char* const digits[10] = {
-        "\u09E6", "\u09E7", "\u09E8", "\u09E9", "\u09EA",
-        "\u09EB", "\u09EC", "\u09ED", "\u09EE", "\u09EF" };
-    char tmp[12]; int n = 0;
-    if (value == 0) tmp[n++] = 0;
-    while (value > 0 && n < 11) { tmp[n++] = (char)(value % 10); value /= 10; }
-    while (n > 0) append(dst, max, digits[(int)tmp[--n]]);
-}
 
 /* Day of the week, 0 = Sunday (Sakamoto) */
 static int weekday(int y, int m, int d) {
@@ -364,27 +506,6 @@ static void clock_tooltip(char* line1, char* line2, int max) {
                                          "Thursday", "Friday", "Saturday" };
     static const char* const months[12] = { "January", "February", "March", "April",
         "May", "June", "July", "August", "September", "October", "November", "December" };
-    static const char* const bn_days[7] = {
-        "\u09B0\u09AC\u09BF\u09AC\u09BE\u09B0",             /* রবিবার   */
-        "\u09B8\u09CB\u09AE\u09AC\u09BE\u09B0",             /* সোমবার   */
-        "\u09AE\u0999\u09CD\u0997\u09B2\u09AC\u09BE\u09B0", /* মঙ্গলবার */
-        "\u09AC\u09C1\u09A7\u09AC\u09BE\u09B0",             /* বুধবার   */
-        "\u09AC\u09C3\u09B9\u09B8\u09CD\u09AA\u09A4\u09BF\u09AC\u09BE\u09B0", /* বৃহস্পতিবার */
-        "\u09B6\u09C1\u0995\u09CD\u09B0\u09AC\u09BE\u09B0", /* শুক্রবার */
-        "\u09B6\u09A8\u09BF\u09AC\u09BE\u09B0" };           /* শনিবার   */
-    static const char* const bn_months[12] = {
-        "\u099C\u09BE\u09A8\u09C1\u09DF\u09BE\u09B0\u09BF",   /* জানুয়ারি  */
-        "\u09AB\u09C7\u09AC\u09CD\u09B0\u09C1\u09DF\u09BE\u09B0\u09BF", /* ফেব্রুয়ারি */
-        "\u09AE\u09BE\u09B0\u09CD\u099A",                       /* মার্চ     */
-        "\u098F\u09AA\u09CD\u09B0\u09BF\u09B2",                 /* এপ্রিল   */
-        "\u09AE\u09C7",                                           /* মে       */
-        "\u099C\u09C1\u09A8",                                     /* জুন      */
-        "\u099C\u09C1\u09B2\u09BE\u0987",                       /* জুলাই    */
-        "\u0986\u0997\u09B8\u09CD\u099F",                       /* আগস্ট    */
-        "\u09B8\u09C7\u09AA\u09CD\u099F\u09C7\u09AE\u09CD\u09AC\u09B0", /* সেপ্টেম্বর */
-        "\u0985\u0995\u09CD\u099F\u09CB\u09AC\u09B0",         /* অক্টোবর  */
-        "\u09A8\u09AD\u09C7\u09AE\u09CD\u09AC\u09B0",         /* নভেম্বর  */
-        "\u09A1\u09BF\u09B8\u09C7\u09AE\u09CD\u09AC\u09B0" }; /* ডিসেম্বর */
     int y = 0, m = 1, d = 1;
     g_api->get_date(&y, &m, &d);
     if (y < 100) y += 2000;
@@ -395,10 +516,7 @@ static void clock_tooltip(char* line1, char* line2, int max) {
     append_number(line1, max, d); append(line1, max, " ");
     append(line1, max, months[m - 1]); append(line1, max, " ");
     append_number(line1, max, y);
-    append(line2, max, bn_days[wd]); append(line2, max, ", ");
-    append_bengali_number(line2, max, d); append(line2, max, " ");
-    append(line2, max, bn_months[m - 1]); append(line2, max, " ");
-    append_bengali_number(line2, max, y);
+    (void)line2;
 }
 
 static void hide_tooltip() {
@@ -441,8 +559,9 @@ static void show_tooltip() {
     g_tip_window = g_api->window_create(&spec);
     if (g_tip_window < 0) return;
     g_api->window_begin_paint(g_tip_window, 0, 0);
-    fluent::rrect(0, 0, w, h, 6, 0xFCF9F9F9u);
-    fluent::stroke(0, 0, w, h, 6, 0x26000000u);
+    fluent::sync_theme();
+    fluent::rrect(0, 0, w, h, 6, fluent::POPUP_BG);
+    fluent::stroke(0, 0, w, h, 6, fluent::POPUP_LINE);
     fluent::text(line1, fluent::TEXT, 10, 7, fluent::FONT_SMALL);
     if (line2[0]) fluent::text(line2, fluent::TEXT_SEC, 10, 7 + lh + 4, fluent::FONT_SMALL);
     g_api->window_present(g_tip_window, 0, 0, 0, 0);
@@ -582,6 +701,42 @@ static void panel_event(const ritos_event& ev) {
         refresh_tasks();
         draw_panel();
         break;
+    case RITOS_EVENT_KEY:
+        /* The Windows key: the system sends it to the taskbar */
+        if (ev.key == RITOS_KEY_SUPER) {
+            set_control_center(false);
+            set_menu(!g_menu_open);
+        }
+        break;
+    case RITOS_EVENT_SETTINGS_CHANGED:      /* theme */
+        draw_panel();
+        draw_menu();
+        draw_control_center();
+        break;
+    }
+}
+
+static void control_center_event(const ritos_event& ev) {
+    int sx = ev.x + cc_x(), sy = ev.y + cc_y();
+    switch (ev.type) {
+    case RITOS_EVENT_MOUSE_MOVE:
+        g_mouse_x = sx; g_mouse_y = sy;
+        draw_control_center();
+        break;
+    case RITOS_EVENT_MOUSE_LEAVE:
+        g_mouse_x = g_mouse_y = -1;
+        draw_control_center();
+        break;
+    case RITOS_EVENT_MOUSE_DOWN:
+        if (ev.key & 1) control_center_click(sx, sy);
+        break;
+    case RITOS_EVENT_KEY:
+        if (ev.key == 27) set_control_center(false);
+        break;
+    case RITOS_EVENT_DISMISS:
+        g_cc_dismissed_at = g_api->uptime_ms();
+        set_control_center(false);
+        break;
     }
 }
 
@@ -650,6 +805,8 @@ extern "C" void _start(const RitOS_API* api) {
     g_menu = create_window(sm_x(), sm_y(), sm_w(), sm_h(), RITOS_LAYER_POPUP,
                            0, "Start");
     if (g_background < 0 || g_panel < 0 || g_menu < 0) return;
+    g_cc = create_window(cc_x(), cc_y(), CC_W, CC_H, RITOS_LAYER_POPUP,
+                         RITOS_WINDOW_SHADOW, "Quick settings");
 
     void* e;
     e = api->load_rbx("/system/shell/taskbar.rbx");
@@ -689,5 +846,6 @@ extern "C" void _start(const RitOS_API* api) {
         if (ev.window == g_background)  background_event(ev);
         else if (ev.window == g_panel)  panel_event(ev);
         else if (ev.window == g_menu)   menu_event(ev);
+        else if (ev.window == g_cc)     control_center_event(ev);
     }
 }

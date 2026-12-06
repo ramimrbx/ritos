@@ -194,6 +194,8 @@ void System::fb_draw_string_scaled(const char* t, uint32_t fg, int x, int y, int
 int  System::fb_draw_wallpaper() { return ::fb_draw_wallpaper(); }
 void System::fb_draw_text(const char* t, int x, int y, int font, uint32_t argb)
     { ::fb_draw_text(t, x, y, font, argb); }
+int  System::api_version() { return RITOS_API_VERSION; }
+int  System::theme_get() { return ui_get_theme(); }
 int  System::fb_text_width(const char* t, int font)
     { return ::fb_text_width(t, font); }
 int  System::fb_font_height(int font) { return ::fb_font_height(font); }
@@ -479,7 +481,11 @@ static int api_spawn(const char* name_or_path) {
 	if (!path || !rit::VFS::exists(path)) return -1;
 	/* One window per app: a running app comes to the front instead */
 	int running = process_find_by_program(path);
-	if (running > 0 && window_activate_program(running)) return running;
+	if (running > 0) {
+		/* (a program that is still starting has no window to show yet) */
+		window_activate_program(running);
+		return running;
+	}
 	return process_spawn(path, 0);
 }
 
@@ -496,6 +502,37 @@ static int api_spawn_with(const char* name_or_path, const char* argument) {
 }
 
 static int api_program_argument(char* out, int max) { return process_get_argument(out, max); }
+
+/* ── Version 5: theme, clipboard, display ─────────────────────────────── */
+
+extern "C" void shell_restart(void);
+
+static int  api_theme_get() { return ui_get_theme(); }
+static void api_theme_set(int dark) { ui_set_theme(dark ? 1 : 0); }
+
+static int api_display_modes(ritos_display_mode* out, int max) {
+	int widths[16], heights[16];
+	int n = fb_display_modes(widths, heights, max < 16 ? max : 16);
+	for (int i = 0; i < n; i++) { out[i].width = widths[i]; out[i].height = heights[i]; out[i].scale = 0; }
+	return n;
+}
+
+static int api_display_get(ritos_display_mode* out) {
+	fb_display_get(&out->width, &out->height, &out->scale);
+	return 1;
+}
+
+static int api_display_set(int width, int height, int scale) {
+	int ow, oh, os;
+	fb_display_get(&ow, &oh, &os);
+	if (width <= 0 || height <= 0) { width = ow; height = oh; }
+	if (width == ow && height == oh && scale == os) return 1;
+	if (!fb_display_set(width, height, scale)) return 0;
+	window_server_screen_changed();
+	/* The desktop lays itself out for the screen when it starts */
+	shell_restart();
+	return 1;
+}
 
 /* ── Version 4: copied file access, processes, wallpapers ─────────────── */
 
@@ -702,6 +739,13 @@ static const RitOS_API g_api_table = {
 	.ui_dialog = ui_dialog,
 	.spawn_with = api_spawn_with,
 	.program_argument = api_program_argument,
+	.theme_get = api_theme_get,
+	.theme_set = api_theme_set,
+	.clipboard_set = ui_clipboard_set,
+	.clipboard_get = ui_clipboard_get,
+	.display_modes = api_display_modes,
+	.display_get = api_display_get,
+	.display_set = api_display_set,
 };
 
 namespace rit {

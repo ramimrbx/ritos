@@ -66,6 +66,10 @@ struct Desktop_Interface {
 
 	/* 32x32 ARGB icon embedded in the window's executable (may be null) */
 	const unsigned int* (*get_window_icon)(int index);
+
+	/* Quick settings panel (dark mode, display, power) next to the clock */
+	int (*is_control_center_open)(void);
+	void (*set_control_center_open)(int open);
 };
 
 typedef struct rbx_module* (*rbx_init_t)(const struct RitOS_API* api, const struct Desktop_Interface* desktop);

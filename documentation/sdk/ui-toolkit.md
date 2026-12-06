@@ -147,6 +147,7 @@ Flags:
 | `UI_STYLE_ACCENT` | buttons | filled accent button (the main action) |
 | `UI_STYLE_SUBTLE` | buttons, images | no face until hovered (toolbars, tabs) |
 | `UI_STYLE_DANGER` | buttons | red (destructive actions) |
+| `UI_STYLE_ALT` | buttons | the darker secondary face (calculator operators) |
 | `UI_STYLE_NAV` | lists | navigation pane look |
 | `UI_STYLE_READ_ONLY` | text boxes/areas | selectable, not editable |
 | `UI_STYLE_DARK` | text boxes/areas | dark terminal look |
@@ -183,13 +184,23 @@ ui_anchor(win, save, UI_ANCHOR_RIGHT | UI_ANCHOR_TOP);
 Recommended spacing: 12–24 px margins, 32–36 px tall buttons and text
 boxes, 8 px between related controls, cards for groups.
 
-## Keyboard
+## Keyboard, selection and the clipboard
 
 Tab moves the focus between buttons, text boxes, lists and toggles (a focus
 ring shows). Space or Enter presses the focused button. Text boxes handle
 typing, Backspace, Delete, arrows, Home and End; text areas also Up, Down,
-Page Up/Down and Tab. Keys that no control uses (and Ctrl+letter
+Page Up/Down and Tab. Shift with the arrows, Home or End selects text, as
+does dragging with the mouse; Ctrl+A selects everything, Ctrl+C copies,
+Ctrl+X cuts and Ctrl+V pastes through the system clipboard. Read-only text
+can be selected and copied too. Keys that no control uses (and Ctrl+letter
 combinations, `RITOS_KEY_CTRL('s')`) arrive as `RITOS_EVENT_KEY`.
+
+## Light and dark
+
+The toolkit draws in the system theme, light or dark, and switches every
+window the moment the user changes it. Don't give controls fixed colours
+that only suit one theme; when a program paints a canvas, pick its colours
+with `rt_dark_mode()` and repaint on `RITOS_EVENT_SETTINGS_CHANGED`.
 
 ## Menus
 

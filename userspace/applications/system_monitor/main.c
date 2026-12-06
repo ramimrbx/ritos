@@ -31,9 +31,11 @@ static void proc(int id) { g_proc[g_proc_n++] = id; }
 static void graph(int canvas, const int* values, uint32_t line, uint32_t fill) {
 	int w = ui_get(g_win, canvas, UI_PROP_WIDTH), h = ui_get(g_win, canvas, UI_PROP_HEIGHT);
 	if (w < 10 || h < 10 || !ui_canvas_begin(g_win, canvas)) return;
-	gfx_clear(0xFFFFFFFFu);
-	for (int i = 1; i < 4; i++) gfx_rect(0, h * i / 4, w, 1, 0x0F000000u);
-	for (int i = 1; i < 6; i++) gfx_rect(w * i / 6, 0, 1, h, 0x0A000000u);
+	int dark = rt_dark_mode();
+	if (dark) { line = 0xFF4CC2FFu; fill = 0x304CC2FFu; }
+	gfx_clear(dark ? 0xFF1F1F1Fu : 0xFFFFFFFFu);
+	for (int i = 1; i < 4; i++) gfx_rect(0, h * i / 4, w, 1, dark ? 0x14FFFFFFu : 0x0F000000u);
+	for (int i = 1; i < 6; i++) gfx_rect(w * i / 6, 0, 1, h, dark ? 0x0FFFFFFFu : 0x0A000000u);
 	int px = 0, py = 0;
 	for (int i = 0; i < HISTORY; i++) {
 		int x = w * i / (HISTORY - 1);
@@ -47,7 +49,7 @@ static void graph(int canvas, const int* values, uint32_t line, uint32_t fill) {
 		if (i > 0) gfx_line(px, py, x, y, 2, line);
 		px = x; py = y;
 	}
-	gfx_round_outline(0, 0, w, h, 0, 0x1F000000u);
+	gfx_round_outline(0, 0, w, h, 0, dark ? 0x26FFFFFFu : 0x1F000000u);
 	ui_canvas_end(g_win, canvas);
 }
 
@@ -215,7 +217,7 @@ int main(void) {
 		}
 		if (!got) continue;
 		if (e.type == RITOS_EVENT_CLOSE) break;
-		if (e.type == RITOS_EVENT_RESIZE && g_page == 0) graph(g_cpu_graph, g_cpu_hist, 0xFF0067C0u, 0x260067C0u);
+		if ((e.type == RITOS_EVENT_RESIZE || e.type == RITOS_EVENT_SETTINGS_CHANGED) && g_page == 0) graph(g_cpu_graph, g_cpu_hist, 0xFF0067C0u, 0x260067C0u);
 		if (e.type == UI_EVENT_CHANGE && e.x == g_list)
 			ui_enable(g_win, g_end, e.y >= 0 && e.y < g_info_n && g_info[e.y].pid > 1);
 		if (e.type == UI_EVENT_CLICK) {

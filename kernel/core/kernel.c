@@ -141,8 +141,10 @@ static void try_fb_init(uint64_t addr, uint32_t pitch, uint32_t w, uint32_t h,
         fb_init(addr, pitch, w, h, bpp);
         if (fb_is_available()) {
             g_fb_physical = (uint32_t)addr;
-            /* two pages: the display driver may page-flip */
+            /* two pages: the display driver may page-flip; with a known
+             * controller all of its memory (the screen size can change) */
             g_fb_bytes = pitch * h * 2;
+            if (fb_hw_video_memory() > g_fb_bytes) g_fb_bytes = fb_hw_video_memory();
         }
         debug_log("fb_init done, fb_is_available=");
         debug_log_hex(fb_is_available()); debug_log("\n");
@@ -231,7 +233,16 @@ static void memory_init(void) {
 
     uint32_t heap_start = (uint32_t)heap_region_start();
     uint32_t share = usable_top > heap_start ? (usable_top - heap_start) / 2 : 0;
-    if (share < 16u * 1024 * 1024) share = 16u * 1024 * 1024;
+    /* Below 160 MiB every MiB counts: the kernel heap gets what it needs
+     * (the screen's back buffer and some room), programs get the rest,
+     * and the wallpaper is not kept pre-scaled */
+    if (usable_top < 160u * 1024 * 1024 && fb_is_available()) {
+        uint32_t screen = (uint32_t)fb_get_width() * (uint32_t)fb_get_height() * 4u;
+        uint32_t need = screen + 7u * 1024 * 1024;
+        if (need < share) share = need;
+        fb_set_low_memory(1);
+    }
+    if (share < 12u * 1024 * 1024) share = 12u * 1024 * 1024;
     if (share > 64u * 1024 * 1024) share = 64u * 1024 * 1024;
     heap_set_limit(share);
 

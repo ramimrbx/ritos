@@ -51,6 +51,12 @@ void ui_dismiss(int window);
 void ui_window_gone(int window);
 void ui_tick(void);                       /* caret blink etc.           */
 void ui_render_pending(void);
+/* Light (0) or dark (1) theme for every toolkit window */
+int  ui_get_theme(void);
+void ui_set_theme(int dark);
+/* The system clipboard (text) */
+int  ui_clipboard_set(const char* text, int length);
+int  ui_clipboard_get(char* out, int max);
 /* The program is about to wait for events: draw and show its windows */
 void ui_program_idle(int pid);             /* paint windows that changed */
 uint32_t ui_next_tick_ms(uint32_t fallback);

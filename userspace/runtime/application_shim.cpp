@@ -83,6 +83,8 @@ void System::fb_draw_string_scaled(const char* t,uint32_t fg,int x,int y,int sc)
 int  System::fb_draw_wallpaper() { return g_api->fb_draw_wallpaper(); }
 void System::fb_draw_text(const char* t, int x, int y, int font, uint32_t argb) { g_api->fb_draw_text(t, x, y, font, argb); }
 int  System::fb_text_width(const char* t, int font) { return g_api->fb_text_width(t, font); }
+int  System::api_version() { return g_api ? (int)g_api->version : 0; }
+int  System::theme_get() { return (g_api && g_api->version >= 5) ? g_api->theme_get() : 0; }
 int  System::fb_font_height(int font) { return g_api->fb_font_height(font); }
 void System::fb_stroke_rounded_rect(int x, int y, int w, int h, int r, uint32_t argb) { g_api->fb_stroke_rounded_rect(x, y, w, h, r, argb); }
 void System::fb_shadow_rounded_rect(int x, int y, int w, int h, int r, int blur, uint32_t argb) { g_api->fb_shadow_rounded_rect(x, y, w, h, r, blur, argb); }

@@ -372,8 +372,9 @@ or simply `make run`.
 
 ### VirtualBox
 
-Create a VM with type **Other**, version **Other/Unknown** (32-bit), at least
-256 MB of RAM, and attach the ISO as the optical drive. Then in
+Create a VM with type **Other**, version **Other/Unknown** (32-bit) and
+attach the ISO as the optical drive. RitOS runs in 64 MB of RAM (the
+default for that type), but give it 256 MB to keep many apps open. Then in
 **Settings → Display**:
 
 *   **Video Memory: 32 MB** (at least 16 MB). The screen size depends on it:
@@ -393,6 +394,10 @@ RitOS keeps time with the processor's time-stamp counter, so animations and
 clocks run at the right speed even when a virtual machine delivers timer
 interrupts late.
 
+Keyboard: VirtualBox uses the **right Ctrl** key as its host key, so use the
+left Ctrl for shortcuts such as Ctrl+S. The mouse wheel works with the
+default **PS/2 Mouse** pointing device.
+
 QEMU's default display (`-vga std`) works the same way.
 
 ### Emulation Controls & Keyboard Shortcuts
@@ -400,6 +405,8 @@ QEMU's default display (`-vga std`) works the same way.
 Once the system boots, you will see a GRUB bootloader menu. Press **Enter** to boot RitOS. After the boot sequence loads, the C++ GUI desktop will launch:
 
 *   **Mouse Interaction**: Click a desktop icon to start an application. Drag a title bar to move its window, double-click it to maximize. The title bar buttons minimize, maximize/restore and close. Taskbar buttons bring a window to the front or minimize it.
-*   **Keyboard**: inside an app, Tab moves between controls; on the desktop, Tab brings the next window to the front.
+*   **Keyboard**: the Windows key opens the start menu. Inside an app, Tab moves between controls; on the desktop, Tab brings the next window to the front. Text fields support Shift+arrows, Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V; Text Editor saves with Ctrl+S.
+*   **Quick settings**: the sliders button next to the clock opens dark mode, display and personalization shortcuts.
+*   **Display**: Settings → Display changes the screen resolution and the scale (100–200%) while running.
 *   **Right-click**: on the desktop, a title bar, a taskbar button or a file in File Manager for a menu.
 *   **Start Menu**: Click `☼ Start` in the bottom-left corner of the taskbar to toggle the popup Start Menu. Click `Shut Down` inside the menu to exit.

@@ -81,8 +81,9 @@ void ContextMenu::draw() {
 	g_api->window_begin_paint(m_window, 0, 0);
 	g_api->fb_clear(0);
 
-	fluent::rrect(0, 0, m_width, m_height, 8, 0xFCF9F9F9u);
-	fluent::stroke(0, 0, m_width, m_height, 8, 0x26000000u);
+	fluent::sync_theme();
+	fluent::rrect(0, 0, m_width, m_height, 8, fluent::POPUP_BG);
+	fluent::stroke(0, 0, m_width, m_height, 8, fluent::POPUP_LINE);
 
 	for (int i = 0; i < m_count; i++) {
 		int top = item_top(i);

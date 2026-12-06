@@ -50,9 +50,14 @@ static int save(void) {
 	char path[200];
 	ui_get_text(g_win, g_path, path, sizeof(path));
 	if (!path[0]) {
-		ui_dialog(g_win, "Save", "Type a file name in the location box first, for example notes.txt.", "OK");
-		ui_focus(g_win, g_path);
-		return 0;
+		/* A new document gets a free name in Documents */
+		for (int n = 1; n < 1000; n++) {
+			char candidate[200];
+			if (n == 1) rt_format(candidate, sizeof(candidate), "%sUntitled.txt", DOCUMENTS);
+			else rt_format(candidate, sizeof(candidate), "%sUntitled %d.txt", DOCUMENTS, n);
+			if (!rt_file_exists(candidate)) { rt_copy(path, candidate, sizeof(path)); break; }
+		}
+		ui_set_text(g_win, g_path, path);
 	}
 	/* A bare name goes into Documents */
 	if (path[0] != '/') {

@@ -135,6 +135,31 @@ static uint32_t checked_program_argument(uint32_t out, uint32_t max) {
 	return (uint32_t)g_kernel_api->program_argument((char*)out, (int)max);
 }
 
+static uint32_t checked_clipboard_set(uint32_t text, uint32_t length) {
+	if ((int)length < 0 || length > 1024 * 1024) return 0;
+	if (length) NEED_READABLE(text, length);
+	return (uint32_t)g_kernel_api->clipboard_set((const char*)text, (int)length);
+}
+
+static uint32_t checked_clipboard_get(uint32_t out, uint32_t max) {
+	if ((int)max <= 0) return (uint32_t)g_kernel_api->clipboard_get(0, 0);
+	if (max > 1024 * 1024) max = 1024 * 1024;
+	NEED_WRITABLE(out, max);
+	return (uint32_t)g_kernel_api->clipboard_get((char*)out, (int)max);
+}
+
+static uint32_t checked_display_modes(uint32_t out, uint32_t max) {
+	if ((int)max <= 0) return 0;
+	if (max > 16) max = 16;
+	NEED_WRITABLE(out, max * sizeof(ritos_display_mode));
+	return (uint32_t)g_kernel_api->display_modes((ritos_display_mode*)out, (int)max);
+}
+
+static uint32_t checked_display_get(uint32_t out) {
+	NEED_WRITABLE(out, sizeof(ritos_display_mode));
+	return (uint32_t)g_kernel_api->display_get((ritos_display_mode*)out);
+}
+
 static uint32_t checked_ui_set_image(uint32_t window, uint32_t control, uint32_t argb,
                                      uint32_t w, uint32_t h) {
 	if (argb) {
@@ -292,6 +317,10 @@ void syscall_init(const void* kernel_api) {
 	g_dispatch[API_SLOT(sysinfo)]             = (void*)checked_sysinfo;
 	g_dispatch[API_SLOT(ui_get_text)]         = (void*)checked_ui_get_text;
 	g_dispatch[API_SLOT(program_argument)]    = (void*)checked_program_argument;
+	g_dispatch[API_SLOT(clipboard_set)]       = (void*)checked_clipboard_set;
+	g_dispatch[API_SLOT(clipboard_get)]       = (void*)checked_clipboard_get;
+	g_dispatch[API_SLOT(display_modes)]       = (void*)checked_display_modes;
+	g_dispatch[API_SLOT(display_get)]         = (void*)checked_display_get;
 	/* ... read structures or pixel blocks of a known size ... */
 	g_dispatch[API_SLOT(ui_set_image)]        = (void*)checked_ui_set_image;
 	g_dispatch[API_SLOT(ui_menu)]             = (void*)checked_ui_menu;

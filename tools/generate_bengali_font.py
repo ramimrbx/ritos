@@ -2,7 +2,7 @@
 """Bakes Bengali text support for the kernel text engine.
 
 Bengali needs shaping: vowel signs move around consonants, consonants join
-into conjuncts, র becomes a reph or a ra-phala. A full shaper is far too big
+into conjuncts, ra (U+09B0) becomes a reph or a ra-phala. A full shaper is far too big
 for the kernel, so the shaping is done here at build time with HarfBuzz, and
 the kernel gets ready-made pictures for
 
@@ -36,27 +36,27 @@ FACES = [
     ("NotoSansBengali-Regular.ttf", 12, "Inter-Regular.otf"),    # caption
 ]
 
-HASANTA = "্"
+HASANTA = "\u09CD"
 CONSONANTS = [chr(c) for c in range(0x0995, 0x09BA)
               if c not in (0x09A9, 0x09B1, 0x09B3, 0x09B4, 0x09B5)]
-CONSONANTS += ["ড়", "ঢ়", "য়"]                  # ড় ঢ় য়
+CONSONANTS += ["\u09DC", "\u09DD", "\u09DF"]                  # \u09A1\u09BC \u09A2\u09BC \u09AF\u09BC
 VOWELS = [chr(c) for c in range(0x0985, 0x0995)
           if c not in (0x098D, 0x098E, 0x0991, 0x0992)]
-VOWEL_SIGNS = ["া", "ি", "ী", "ু", "ূ", "ৃ",
-               "ে", "ৈ", "ো", "ৌ"]
-OTHER = ["ঁ", "ং", "ঃ", "়", "্", "ৗ", "ৎ",
-         "৳", "।", "॥"] + [chr(c) for c in range(0x09E6, 0x09F0)]
+VOWEL_SIGNS = ["\u09BE", "\u09BF", "\u09C0", "\u09C1", "\u09C2", "\u09C3",
+               "\u09C7", "\u09C8", "\u09CB", "\u09CC"]
+OTHER = ["\u0981", "\u0982", "\u0983", "\u09BC", "\u09CD", "\u09D7", "\u09CE",
+         "\u09F3", "।", "॥"] + [chr(c) for c in range(0x09E6, 0x09F0)]
 
 # Common conjuncts (two and three consonants)
 CONJUNCTS = """
-ক্ক ক্ট ক্ত ক্ব ক্ম ক্ল ক্ষ ক্স গ্গ গ্ধ গ্ন গ্ব গ্ম গ্ল ঘ্ন ঙ্ক ঙ্খ ঙ্গ ঙ্ঘ
-চ্চ চ্ছ চ্ঞ জ্জ জ্ঝ জ্ঞ জ্ব ঞ্চ ঞ্ছ ঞ্জ ঞ্ঝ ট্ট ট্ব ড্ড ণ্ট ণ্ঠ ণ্ড ণ্ণ ণ্ব
-ত্ত ত্থ ত্ন ত্ব ত্ম দ্দ দ্ধ দ্ব দ্ভ দ্ম ধ্ন ধ্ব ন্ট ন্ঠ ন্ড ন্ত ন্থ ন্দ ন্ধ ন্ন
-ন্ব ন্ম ন্স প্ট প্ত প্ন প্প প্ল প্স ফ্ল ব্জ ব্দ ব্ধ ব্ব ব্ল ভ্ল ম্ন ম্প ম্ফ
-ম্ব ম্ভ ম্ম ম্ল ল্ক ল্গ ল্ট ল্ড ল্প ল্ফ ল্ব ল্ম ল্ল শ্চ শ্ছ শ্ন শ্ব শ্ম শ্ল
-ষ্ক ষ্ট ষ্ঠ ষ্ণ ষ্প ষ্ফ ষ্ম স্ক স্খ স্ট স্ত স্থ স্ন স্প স্ফ স্ব স্ম স্ল হ্ণ
-হ্ন হ্ব হ্ম হ্ল ক্ষ্ম ক্ষ্ণ ক্ষ্য ঙ্ক্ষ ন্ত্র ন্ত্ব ন্দ্র ন্ধ্র স্ত্র ম্প্র স্প্র
-ষ্ট্র ত্ত্ব ন্ত্য স্থ্য ক্ত্র জ্জ্ব দ্ব্য ক্স্ট
+\u0995\u09CD\u0995 \u0995\u09CD\u099F \u0995\u09CD\u09A4 \u0995\u09CD\u09AC \u0995\u09CD\u09AE \u0995\u09CD\u09B2 \u0995\u09CD\u09B7 \u0995\u09CD\u09B8 \u0997\u09CD\u0997 \u0997\u09CD\u09A7 \u0997\u09CD\u09A8 \u0997\u09CD\u09AC \u0997\u09CD\u09AE \u0997\u09CD\u09B2 \u0998\u09CD\u09A8 \u0999\u09CD\u0995 \u0999\u09CD\u0996 \u0999\u09CD\u0997 \u0999\u09CD\u0998
+\u099A\u09CD\u099A \u099A\u09CD\u099B \u099A\u09CD\u099E \u099C\u09CD\u099C \u099C\u09CD\u099D \u099C\u09CD\u099E \u099C\u09CD\u09AC \u099E\u09CD\u099A \u099E\u09CD\u099B \u099E\u09CD\u099C \u099E\u09CD\u099D \u099F\u09CD\u099F \u099F\u09CD\u09AC \u09A1\u09CD\u09A1 \u09A3\u09CD\u099F \u09A3\u09CD\u09A0 \u09A3\u09CD\u09A1 \u09A3\u09CD\u09A3 \u09A3\u09CD\u09AC
+\u09A4\u09CD\u09A4 \u09A4\u09CD\u09A5 \u09A4\u09CD\u09A8 \u09A4\u09CD\u09AC \u09A4\u09CD\u09AE \u09A6\u09CD\u09A6 \u09A6\u09CD\u09A7 \u09A6\u09CD\u09AC \u09A6\u09CD\u09AD \u09A6\u09CD\u09AE \u09A7\u09CD\u09A8 \u09A7\u09CD\u09AC \u09A8\u09CD\u099F \u09A8\u09CD\u09A0 \u09A8\u09CD\u09A1 \u09A8\u09CD\u09A4 \u09A8\u09CD\u09A5 \u09A8\u09CD\u09A6 \u09A8\u09CD\u09A7 \u09A8\u09CD\u09A8
+\u09A8\u09CD\u09AC \u09A8\u09CD\u09AE \u09A8\u09CD\u09B8 \u09AA\u09CD\u099F \u09AA\u09CD\u09A4 \u09AA\u09CD\u09A8 \u09AA\u09CD\u09AA \u09AA\u09CD\u09B2 \u09AA\u09CD\u09B8 \u09AB\u09CD\u09B2 \u09AC\u09CD\u099C \u09AC\u09CD\u09A6 \u09AC\u09CD\u09A7 \u09AC\u09CD\u09AC \u09AC\u09CD\u09B2 \u09AD\u09CD\u09B2 \u09AE\u09CD\u09A8 \u09AE\u09CD\u09AA \u09AE\u09CD\u09AB
+\u09AE\u09CD\u09AC \u09AE\u09CD\u09AD \u09AE\u09CD\u09AE \u09AE\u09CD\u09B2 \u09B2\u09CD\u0995 \u09B2\u09CD\u0997 \u09B2\u09CD\u099F \u09B2\u09CD\u09A1 \u09B2\u09CD\u09AA \u09B2\u09CD\u09AB \u09B2\u09CD\u09AC \u09B2\u09CD\u09AE \u09B2\u09CD\u09B2 \u09B6\u09CD\u099A \u09B6\u09CD\u099B \u09B6\u09CD\u09A8 \u09B6\u09CD\u09AC \u09B6\u09CD\u09AE \u09B6\u09CD\u09B2
+\u09B7\u09CD\u0995 \u09B7\u09CD\u099F \u09B7\u09CD\u09A0 \u09B7\u09CD\u09A3 \u09B7\u09CD\u09AA \u09B7\u09CD\u09AB \u09B7\u09CD\u09AE \u09B8\u09CD\u0995 \u09B8\u09CD\u0996 \u09B8\u09CD\u099F \u09B8\u09CD\u09A4 \u09B8\u09CD\u09A5 \u09B8\u09CD\u09A8 \u09B8\u09CD\u09AA \u09B8\u09CD\u09AB \u09B8\u09CD\u09AC \u09B8\u09CD\u09AE \u09B8\u09CD\u09B2 \u09B9\u09CD\u09A3
+\u09B9\u09CD\u09A8 \u09B9\u09CD\u09AC \u09B9\u09CD\u09AE \u09B9\u09CD\u09B2 \u0995\u09CD\u09B7\u09CD\u09AE \u0995\u09CD\u09B7\u09CD\u09A3 \u0995\u09CD\u09B7\u09CD\u09AF \u0999\u09CD\u0995\u09CD\u09B7 \u09A8\u09CD\u09A4\u09CD\u09B0 \u09A8\u09CD\u09A4\u09CD\u09AC \u09A8\u09CD\u09A6\u09CD\u09B0 \u09A8\u09CD\u09A7\u09CD\u09B0 \u09B8\u09CD\u09A4\u09CD\u09B0 \u09AE\u09CD\u09AA\u09CD\u09B0 \u09B8\u09CD\u09AA\u09CD\u09B0
+\u09B7\u09CD\u099F\u09CD\u09B0 \u09A4\u09CD\u09A4\u09CD\u09AC \u09A8\u09CD\u09A4\u09CD\u09AF \u09B8\u09CD\u09A5\u09CD\u09AF \u0995\u09CD\u09A4\u09CD\u09B0 \u099C\u09CD\u099C\u09CD\u09AC \u09A6\u09CD\u09AC\u09CD\u09AF \u0995\u09CD\u09B8\u09CD\u099F
 """.split()
 
 
@@ -73,9 +73,9 @@ def sequences():
         for v in VOWEL_SIGNS:
             add(c + v)
         add(c + HASANTA)
-        add(c + HASANTA + "য")          # ya-phala
-        add(c + HASANTA + "র")          # ra-phala
-        add("র" + HASANTA + c)          # reph
+        add(c + HASANTA + "\u09AF")          # ya-phala
+        add(c + HASANTA + "\u09B0")          # ra-phala
+        add("\u09B0" + HASANTA + c)          # reph
     for j in CONJUNCTS:
         add(j)
     return out

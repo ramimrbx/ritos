@@ -1,4 +1,5 @@
 #include <kernel/ui_toolkit.h>
+#include <kernel/debug_log.h>
 #include <kernel/window_server.h>
 #include <kernel/scheduler.h>
 #include <kernel/interrupts.h>
@@ -39,34 +40,205 @@
 #define SETTLE_MS        24     /* a busy program's changes are drawn together */
 #define SHOW_DEADLINE_MS 700    /* a new window appears by then at the latest */
 
-/* ── Colours (light theme) ────────────────────────────────────────────── */
-#define C_WINDOW       0xFFF3F3F3u
-#define C_BORDER       0x26000000u
-#define C_TEXT         0xE4000000u
-#define C_TEXT2        0x9E000000u
-#define C_TEXT3        0x5C000000u
-#define C_ACCENT       0xFF0067C0u
-#define C_ACCENT_HOVER 0xFF1975C5u
-#define C_ACCENT_PRESS 0xFF3183CAu
-#define C_ACCENT_TEXT  0xFF005FB8u
-#define C_CONTROL      0xFFFBFBFBu
-#define C_CONTROL_HOV  0xFFF6F6F6u
-#define C_CONTROL_PRS  0xFFF0F0F0u
-#define C_STROKE       0x14000000u
-#define C_STROKE_BOT   0x29000000u
-#define C_SUBTLE_HOV   0x0A000000u
-#define C_SUBTLE_PRS   0x06000000u
-#define C_CARD         0xFFFBFBFBu
-#define C_CARD_STROKE  0x10000000u
-#define C_FIELD        0xFFFFFFFFu
-#define C_FIELD_REST   0xFFFDFDFDu
-#define C_FIELD_LINE   0x72000000u
-#define C_TRACK        0x1F000000u
-#define C_DANGER       0xFFC42B1Cu
-#define C_DANGER_HOV   0xFFD13D2Fu
-#define C_DARK_BG      0xFF101114u
-#define C_DARK_TEXT    0xFFD4D7DDu
-#define C_MENU         0xFFF9F9F9u
+/* ── Colours ──────────────────────────────────────────────────────────── *
+ * Every colour the toolkit draws comes from the current theme, so light
+ * and dark mode switch the whole interface at once. */
+
+typedef struct {
+	uint32_t window;
+	uint32_t border;
+	uint32_t text;
+	uint32_t text2;
+	uint32_t text3;
+	uint32_t accent;
+	uint32_t accent_hover;
+	uint32_t accent_press;
+	uint32_t accent_text;
+	uint32_t on_accent;
+	uint32_t on_accent_press;
+	uint32_t control;
+	uint32_t control_hover;
+	uint32_t control_press;
+	uint32_t control_alt;
+	uint32_t stroke;
+	uint32_t stroke_bottom;
+	uint32_t subtle_hover;
+	uint32_t subtle_press;
+	uint32_t card;
+	uint32_t card_stroke;
+	uint32_t field;
+	uint32_t field_rest;
+	uint32_t field_hover;
+	uint32_t field_line;
+	uint32_t track;
+	uint32_t danger;
+	uint32_t danger_hover;
+	uint32_t dark_bg;
+	uint32_t dark_text;
+	uint32_t menu;
+	uint32_t menu_stroke;
+	uint32_t line;
+	uint32_t focus_outer;
+	uint32_t focus_inner;
+	uint32_t scroll_thumb;
+	uint32_t row_selected;
+	uint32_t nav_selected;
+	uint32_t toggle_off;
+	uint32_t toggle_off_hover;
+	uint32_t toggle_stroke;
+	uint32_t toggle_knob;
+	uint32_t disabled_fill;
+	uint32_t tile_hover;
+	uint32_t selection;
+	uint32_t close_press;
+} theme_t;
+
+static const theme_t g_light = {
+	0xFFF3F3F3u,
+	0x26000000u,
+	0xE4000000u,
+	0x9E000000u,
+	0x5C000000u,
+	0xFF0067C0u,
+	0xFF1975C5u,
+	0xFF3183CAu,
+	0xFF005FB8u,
+	0xFFFFFFFFu,
+	0xC8FFFFFFu,
+	0xFFFBFBFBu,
+	0xFFF6F6F6u,
+	0xFFF0F0F0u,
+	0xFFF3F3F3u,
+	0x14000000u,
+	0x14000000u,
+	0x0A000000u,
+	0x06000000u,
+	0xFFFBFBFBu,
+	0x10000000u,
+	0xFFFFFFFFu,
+	0xFFFDFDFDu,
+	0xFFF9F9F9u,
+	0x72000000u,
+	0x1F000000u,
+	0xFFC42B1Cu,
+	0xFFD13D2Fu,
+	0xFF101114u,
+	0xFFD4D7DDu,
+	0xFFF9F9F9u,
+	0x1F000000u,
+	0x14000000u,
+	0xE4000000u,
+	0xB3FFFFFFu,
+	0x72000000u,
+	0x12000000u,
+	0x0F000000u,
+	0x06000000u,
+	0x0F000000u,
+	0x9E000000u,
+	0xC8000000u,
+	0xFFF5F5F5u,
+	0x40000000u,
+	0x660067C0u,
+	0xFFC93A2Du
+};
+
+static const theme_t g_dark = {
+	0xFF202020u,
+	0x33FFFFFFu,
+	0xFFFFFFFFu,
+	0xC5FFFFFFu,
+	0x5DFFFFFFu,
+	0xFF4CC2FFu,
+	0xFF48B1E8u,
+	0xFF4296CCu,
+	0xFF99EBFFu,
+	0xFF000000u,
+	0x80000000u,
+	0xFF2D2D2Du,
+	0xFF323232u,
+	0xFF272727u,
+	0xFF272727u,
+	0x17FFFFFFu,
+	0x0AFFFFFFu,
+	0x0FFFFFFFu,
+	0x0AFFFFFFu,
+	0xFF2B2B2Bu,
+	0x12FFFFFFu,
+	0xFF1F1F1Fu,
+	0xFF2D2D2Du,
+	0xFF323232u,
+	0x8AFFFFFFu,
+	0x29FFFFFFu,
+	0xFFC42B1Cu,
+	0xFFD13D2Fu,
+	0xFF0C0C0Cu,
+	0xFFD4D7DDu,
+	0xFF2C2C2Cu,
+	0x33000000u,
+	0x15FFFFFFu,
+	0xFFFFFFFFu,
+	0xB3000000u,
+	0x8BFFFFFFu,
+	0x0FFFFFFFu,
+	0x0FFFFFFFu,
+	0x00000000u,
+	0x0FFFFFFFu,
+	0xC5FFFFFFu,
+	0xC5FFFFFFu,
+	0xFF2A2A2Au,
+	0x60FFFFFFu,
+	0x8C2B6CB0u,
+	0xFFC93A2Du
+};
+
+static const theme_t* g_theme = &g_light;
+
+#define C_WINDOW         (g_theme->window)
+#define C_BORDER         (g_theme->border)
+#define C_TEXT           (g_theme->text)
+#define C_TEXT2          (g_theme->text2)
+#define C_TEXT3          (g_theme->text3)
+#define C_ACCENT         (g_theme->accent)
+#define C_ACCENT_HOVER   (g_theme->accent_hover)
+#define C_ACCENT_PRESS   (g_theme->accent_press)
+#define C_ACCENT_TEXT    (g_theme->accent_text)
+#define C_ON_ACCENT      (g_theme->on_accent)
+#define C_ON_ACCENT_PRESS (g_theme->on_accent_press)
+#define C_CONTROL        (g_theme->control)
+#define C_CONTROL_HOV    (g_theme->control_hover)
+#define C_CONTROL_PRS    (g_theme->control_press)
+#define C_CONTROL_ALT    (g_theme->control_alt)
+#define C_STROKE         (g_theme->stroke)
+#define C_STROKE_BOTTOM  (g_theme->stroke_bottom)
+#define C_SUBTLE_HOV     (g_theme->subtle_hover)
+#define C_SUBTLE_PRS     (g_theme->subtle_press)
+#define C_CARD           (g_theme->card)
+#define C_CARD_STROKE    (g_theme->card_stroke)
+#define C_FIELD          (g_theme->field)
+#define C_FIELD_REST     (g_theme->field_rest)
+#define C_FIELD_HOVER    (g_theme->field_hover)
+#define C_FIELD_LINE     (g_theme->field_line)
+#define C_TRACK          (g_theme->track)
+#define C_DANGER         (g_theme->danger)
+#define C_DANGER_HOV     (g_theme->danger_hover)
+#define C_DARK_BG        (g_theme->dark_bg)
+#define C_DARK_TEXT      (g_theme->dark_text)
+#define C_MENU           (g_theme->menu)
+#define C_MENU_STROKE    (g_theme->menu_stroke)
+#define C_LINE           (g_theme->line)
+#define C_FOCUS_OUTER    (g_theme->focus_outer)
+#define C_FOCUS_INNER    (g_theme->focus_inner)
+#define C_SCROLL_THUMB   (g_theme->scroll_thumb)
+#define C_ROW_SELECTED   (g_theme->row_selected)
+#define C_NAV_SELECTED   (g_theme->nav_selected)
+#define C_TOGGLE_OFF     (g_theme->toggle_off)
+#define C_TOGGLE_OFF_HOVER (g_theme->toggle_off_hover)
+#define C_TOGGLE_STROKE  (g_theme->toggle_stroke)
+#define C_TOGGLE_KNOB    (g_theme->toggle_knob)
+#define C_DISABLED_FILL  (g_theme->disabled_fill)
+#define C_TILE_HOVER     (g_theme->tile_hover)
+#define C_SELECTION      (g_theme->selection)
+#define C_CLOSE_PRESS    (g_theme->close_press)
 
 #define KIND_APP    1
 #define KIND_MENU   2
@@ -94,6 +266,7 @@ typedef struct {
 	int       len, cap;
 	char*     hint;                   /* text box placeholder         */
 	int       caret;
+	int       sel;                    /* selection: from sel to caret, -1 none */
 	int       scroll;                 /* textbox: px; others: line/row */
 	list_item_t* items;
 	int       count, items_cap;
@@ -269,6 +442,7 @@ static void text_set(control_t* c, const char* s) {
 	c->len = n;
 	c->text[n] = '\0';
 	if (c->caret > n) c->caret = n;
+	c->sel = -1;
 }
 
 static void text_insert(control_t* c, const char* s, int n) {
@@ -302,6 +476,59 @@ static void text_erase(control_t* c, int from, int to) {
 	for (int i = to; i <= c->len; i++) c->text[from + i - to] = c->text[i];
 	c->len -= to - from;
 	c->caret = from;
+}
+
+/* ── Selection and the clipboard ──────────────────────────────────────── */
+
+#define CLIPBOARD_MAX (256 * 1024)
+static char* g_clipboard = 0;
+static int   g_clipboard_len = 0;
+
+int ui_clipboard_set(const char* text, int length) {
+	if (length < 0 || !text) length = 0;
+	if (length > CLIPBOARD_MAX) length = CLIPBOARD_MAX;
+	if (!g_clipboard) g_clipboard = (char*)kmalloc(CLIPBOARD_MAX + 1);
+	if (!g_clipboard) return 0;
+	if (length) memcpy(g_clipboard, text, (size_t)length);
+	g_clipboard[length] = '\0';
+	g_clipboard_len = length;
+	return 1;
+}
+
+int ui_clipboard_get(char* out, int max) {
+	if (out && max > 0) {
+		int n = g_clipboard_len < max - 1 ? g_clipboard_len : max - 1;
+		if (n > 0) memcpy(out, g_clipboard, (size_t)n);
+		out[n < 0 ? 0 : n] = '\0';
+	}
+	return g_clipboard_len;
+}
+
+static int has_selection(const control_t* c) {
+	return c->sel >= 0 && c->sel != c->caret;
+}
+
+static void selection(const control_t* c, int* from, int* to) {
+	*from = c->sel < c->caret ? c->sel : c->caret;
+	*to   = c->sel < c->caret ? c->caret : c->sel;
+	if (*from < 0) *from = 0;
+	if (*to > c->len) *to = c->len;
+}
+
+static int delete_selection(control_t* c) {
+	if (!has_selection(c)) { c->sel = -1; return 0; }
+	int a, b;
+	selection(c, &a, &b);
+	text_erase(c, a, b);
+	c->sel = -1;
+	return 1;
+}
+
+static void copy_selection(const control_t* c) {
+	if (!has_selection(c)) return;
+	int a, b;
+	selection(c, &a, &b);
+	ui_clipboard_set(c->text + a, b - a);
 }
 
 /* Copy [from, to) of a text into the shared line buffer */
@@ -440,8 +667,8 @@ static void icon_at(int icon, int x, int y) {
 
 static void focus_ring(const uiwin_t* u, const control_t* c, int r) {
 	if (u->focus != c->id || !u->focus_visible || !u->focused) return;
-	rstroke(c->x - 3, c->y - 3, c->w + 6, c->h + 6, r + 3, 0xE4000000u);
-	rstroke(c->x - 2, c->y - 2, c->w + 4, c->h + 4, r + 2, 0xB3FFFFFFu);
+	rstroke(c->x - 3, c->y - 3, c->w + 6, c->h + 6, r + 3, C_FOCUS_OUTER);
+	rstroke(c->x - 2, c->y - 2, c->w + 4, c->h + 4, r + 2, C_FOCUS_INNER);
 }
 
 static void scrollbar(int x, int y, int h, int first, int visible, int total, int dark) {
@@ -450,7 +677,7 @@ static void scrollbar(int x, int y, int h, int first, int visible, int total, in
 	if (thumb < 24) thumb = 24;
 	int range = total - visible;
 	int pos = range ? (h - thumb) * first / range : 0;
-	rrect(x, y + pos, 3, thumb, 1, dark ? 0x8CFFFFFFu : 0x72000000u);
+	rrect(x, y + pos, 3, thumb, 1, dark ? 0x8CFFFFFFu : C_SCROLL_THUMB);
 }
 
 static void paint_label(const control_t* c) {
@@ -501,21 +728,22 @@ static void paint_button(const uiwin_t* u, const control_t* c) {
 		fill = press ? (danger ? C_DANGER : C_ACCENT_PRESS)
 		     : hover ? (danger ? C_DANGER_HOV : C_ACCENT_HOVER)
 		     : (danger ? C_DANGER : C_ACCENT);
-		text = press ? 0xC8FFFFFFu : 0xFFFFFFFFu;
+		text = danger ? 0xFFFFFFFFu : press ? C_ON_ACCENT_PRESS : C_ON_ACCENT;
 		stroke = 0x14FFFFFFu;
 	} else if (c->style & UI_STYLE_SUBTLE) {
 		fill = press ? C_SUBTLE_PRS : hover ? C_SUBTLE_HOV : 0;
 		stroke = 0;
 	} else {
-		fill = press ? C_CONTROL_PRS : hover ? C_CONTROL_HOV : (c->color ? c->color : C_CONTROL);
+		fill = press ? C_CONTROL_PRS : hover ? C_CONTROL_HOV
+		     : (c->style & UI_STYLE_ALT) ? C_CONTROL_ALT : (c->color ? c->color : C_CONTROL);
 		if (press) text = C_TEXT2;
 	}
-	if (!c->enabled) { fill = (c->style & UI_STYLE_SUBTLE) ? 0 : 0xFFF5F5F5u; text = C_TEXT3; }
+	if (!c->enabled) { fill = (c->style & UI_STYLE_SUBTLE) ? 0 : C_DISABLED_FILL; text = C_TEXT3; }
 	if (fill) rrect(c->x, c->y, c->w, c->h, 4, fill);
 	if (stroke) {
 		rstroke(c->x, c->y, c->w, c->h, 4, stroke);
 		if (!(c->style & (UI_STYLE_ACCENT | UI_STYLE_DANGER)) && !press)
-			fb_fill_rect_blend(c->x + 4, c->y + c->h - 1 + g_oy, c->w - 8, 1, 0x14000000u);
+			fb_fill_rect_blend(c->x + 4, c->y + c->h - 1 + g_oy, c->w - 8, 1, C_STROKE_BOTTOM);
 	}
 	if (c->text) {
 		int font = (c->style & 0xF) ? font_for(c->style) : RITOS_FONT_BODY;
@@ -535,7 +763,7 @@ static void field_box(const uiwin_t* u, const control_t* c, int dark) {
 		return;
 	}
 	int hover = u->hover == c->id;
-	rrect(c->x, c->y, c->w, c->h, 4, focused ? C_FIELD : hover ? 0xFFF9F9F9u : C_FIELD_REST);
+	rrect(c->x, c->y, c->w, c->h, 4, focused ? C_FIELD : hover ? C_FIELD_HOVER : C_FIELD_REST);
 	rstroke(c->x, c->y, c->w, c->h, 4, C_STROKE);
 	if (c->style & UI_STYLE_READ_ONLY) return;
 	if (focused) fb_fill_rect(c->x + 1, c->y + c->h - 2 + g_oy, c->w - 2, 2, C_ACCENT);
@@ -565,6 +793,13 @@ static void paint_textbox(uiwin_t* u, control_t* c) {
 		if (cx - c->scroll > inner) c->scroll = cx - inner;
 		if (cx - c->scroll < 0) c->scroll = cx;
 		clip_to(tx, c->y, inner, c->h);
+		if (has_selection(c)) {
+			int from, to;
+			selection(c, &from, &to);
+			int sx0 = slice_width(c->text, 0, from, font) - c->scroll;
+			int sx1 = slice_width(c->text, 0, to, font) - c->scroll;
+			rrect(tx + sx0, ty - 2, sx1 - sx0, th + 4, 2, C_SELECTION);
+		}
 		text_at(c->text, tx - c->scroll, ty, font, dark ? C_DARK_TEXT : c->enabled ? C_TEXT : C_TEXT3);
 		fb_clear_clip();
 	}
@@ -605,6 +840,18 @@ static void paint_textarea(uiwin_t* u, control_t* c) {
 	int start = c->len ? line_start(c, c->scroll) : 0;
 	for (int r = 0; r < rows && start >= 0 && start <= c->len; r++) {
 		int end = line_end(c, start);
+		if (has_selection(c)) {
+			int from, to;
+			selection(c, &from, &to);
+			int a = from > start ? from : start;
+			int b = to < end ? to : end;
+			if (a <= b && from <= end && to >= start) {
+				int sx0 = slice_width(c->text, start, a, font);
+				int sx1 = slice_width(c->text, start, b, font);
+				if (to > end) sx1 += 6;                 /* the line break is selected */
+				if (sx1 > sx0) rrect(tx + sx0, ty + r * lh, sx1 - sx0, lh, 2, C_SELECTION);
+			}
+		}
 		if (end > start) text_at(slice(c->text, start, end), tx, ty + r * lh, font, colour);
 		if (caret_visible(u, c) && caret_line == c->scroll + r) {
 			int cx = slice_width(c->text, start, c->caret, font);
@@ -648,7 +895,7 @@ static void paint_list(uiwin_t* u, control_t* c) {
 		int rx = c->x + 4, rw = c->w - 8 - (c->count > rows ? 6 : 0);
 		const list_item_t* it = &c->items[i];
 		if (i == c->value) {
-			rrect(rx, ry + 2, rw, rh - 4, 4, nav ? 0x0F000000u : 0x12000000u);
+			rrect(rx, ry + 2, rw, rh - 4, 4, nav ? C_NAV_SELECTED : C_ROW_SELECTED);
 			rrect(rx, ry + rh / 2 - 8, 3, 16, 1, C_ACCENT);
 		} else if (i == c->hover_row && u->hover == c->id) {
 			rrect(rx, ry + 2, rw, rh - 4, 4, C_SUBTLE_HOV);
@@ -690,11 +937,11 @@ static void paint_toggle(const uiwin_t* u, const control_t* c) {
 	int hover = u->hover == c->id;
 	if (c->value) {
 		rrect(c->x, sy, 40, 20, 10, hover ? C_ACCENT_HOVER : C_ACCENT);
-		fb_fill_circle(c->x + 30, sy + 10 + g_oy, hover ? 7 : 6, 0xFFFFFFFFu);
+		fb_fill_circle(c->x + 30, sy + 10 + g_oy, hover ? 7 : 6, C_ON_ACCENT);
 	} else {
-		rrect(c->x, sy, 40, 20, 10, hover ? 0x0F000000u : 0x06000000u);
-		rstroke(c->x, sy, 40, 20, 10, 0x9E000000u);
-		fb_fill_circle(c->x + 10, sy + 10 + g_oy, hover ? 6 : 5, 0xC8000000u);
+		rrect(c->x, sy, 40, 20, 10, hover ? C_TOGGLE_OFF_HOVER : C_TOGGLE_OFF);
+		rstroke(c->x, sy, 40, 20, 10, C_TOGGLE_STROKE);
+		fb_fill_circle(c->x + 10, sy + 10 + g_oy, hover ? 6 : 5, C_TOGGLE_KNOB);
 	}
 	if (c->text) {
 		int th = fb_font_height(RITOS_FONT_BODY);
@@ -702,7 +949,7 @@ static void paint_toggle(const uiwin_t* u, const control_t* c) {
 		        c->enabled ? C_TEXT : C_TEXT3);
 	}
 	if (u->focus == c->id && u->focus_visible && u->focused)
-		rstroke(c->x - 3, sy - 3, 46, 26, 13, 0xE4000000u);
+		rstroke(c->x - 3, sy - 3, 46, 26, 13, C_FOCUS_OUTER);
 }
 
 static void paint_image(const uiwin_t* u, const control_t* c) {
@@ -712,7 +959,7 @@ static void paint_image(const uiwin_t* u, const control_t* c) {
 		rrect(c->x - 4, c->y - 4, c->w + 8, c->h + 8, 8, C_ACCENT);
 		rrect(c->x - 2, c->y - 2, c->w + 4, c->h + 4, 6, C_WINDOW);
 	} else if (u->hover == c->id && (c->style & UI_STYLE_SUBTLE)) {
-		rstroke(c->x - 3, c->y - 3, c->w + 6, c->h + 6, 7, 0x40000000u);
+		rstroke(c->x - 3, c->y - 3, c->w + 6, c->h + 6, 7, C_TILE_HOVER);
 	}
 	if (!c->pixels || c->pw <= 0 || c->ph <= 0) return;
 	int dw, dh;
@@ -743,8 +990,8 @@ static void paint_control(uiwin_t* u, control_t* c) {
 		rstroke(c->x, c->y, c->w, c->h, RADIUS, C_CARD_STROKE);
 		break;
 	case UI_SEPARATOR:
-		if (c->h > c->w) fb_fill_rect_blend(c->x, c->y + g_oy, 1, c->h, 0x14000000u);
-		else fb_fill_rect_blend(c->x, c->y + g_oy, c->w, 1, 0x14000000u);
+		if (c->h > c->w) fb_fill_rect_blend(c->x, c->y + g_oy, 1, c->h, C_LINE);
+		else fb_fill_rect_blend(c->x, c->y + g_oy, c->w, 1, C_LINE);
 		break;
 	case UI_CANVAS:
 		if (c->color) rrect(c->x, c->y, c->w, c->h, 0, c->color);
@@ -767,7 +1014,7 @@ static void paint_caption(uiwin_t* u, int W, int maximized) {
 		int hover = u->caption_hover == kind, press = u->caption_pressed == kind && hover;
 		uint32_t ink = u->focused ? C_TEXT : C_TEXT2;
 		if (kind == 3 && (hover || press)) {
-			uint32_t bg = press ? 0xFFC93A2Du : C_DANGER;
+			uint32_t bg = press ? C_CLOSE_PRESS : C_DANGER;
 			if (!maximized) {
 				/* follow the window's rounded top-right corner */
 				fb_fill_rounded_rect(x, 0, CAPTION_W, TITLE_H, RADIUS, bg);
@@ -800,14 +1047,14 @@ static void paint_caption(uiwin_t* u, int W, int maximized) {
 
 static void paint_menu(uiwin_t* u, int W, int H) {
 	fb_fill_rounded_rect(0, 0, W, H, RADIUS, C_MENU);
-	fb_stroke_rounded_rect(0, 0, W, H, RADIUS, 0x1F000000u);
+	fb_stroke_rounded_rect(0, 0, W, H, RADIUS, C_MENU_STROKE);
 	int checks = 0;
 	for (int i = 0; i < u->menu_count; i++) if (u->menu[i].flags & UI_MENU_CHECKED) checks = 1;
 	int y = 4;
 	for (int i = 0; i < u->menu_count; i++) {
 		const ritos_menu_item* m = &u->menu[i];
 		if (m->flags & UI_MENU_SEPARATOR) {
-			fb_fill_rect_blend(1, y + MENU_SEP_H / 2, W - 2, 1, 0x14000000u);
+			fb_fill_rect_blend(1, y + MENU_SEP_H / 2, W - 2, 1, C_LINE);
 			y += MENU_SEP_H;
 			continue;
 		}
@@ -947,7 +1194,7 @@ static uiwin_t* new_window(int pid, int kind, const char* title, int x, int y,
 	uiwin_t* u = slot();
 	if (!u) return 0;
 	u->controls = (control_t*)kmalloc(sizeof(control_t) * UI_MAX_CONTROLS);
-	if (!u->controls) return 0;
+	if (!u->controls) { debug_log("ui: out of kernel heap for controls\n"); return 0; }
 	memset(u->controls, 0, sizeof(control_t) * UI_MAX_CONTROLS);
 	u->pid = pid;
 	u->kind = kind;
@@ -962,6 +1209,9 @@ static uiwin_t* new_window(int pid, int kind, const char* title, int x, int y,
 	u->used = 1;
 	u->window = ws_create(pid, &spec, RITOS_WINDOW_UI | (kind == KIND_MENU ? 0 : RITOS_WINDOW_DECORATED));
 	if (u->window < 0) {
+		debug_log("ui: window could not be created (free frames ");
+		debug_log_decimal(pmm_free_bytes() / 1024);
+		debug_log(" KiB)\n");
 		kfree(u->controls);
 		memset(u, 0, sizeof(*u));
 		return 0;
@@ -1038,6 +1288,7 @@ int ui_create(int window, int type, int x, int y, int w, int h, const char* text
 	c->visible = c->enabled = 1;
 	c->max = 100;
 	c->value = type == UI_LIST ? -1 : 0;
+	c->sel = -1;
 	c->hover_row = -1;
 	if (type == UI_TEXTBOX || type == UI_TEXTAREA) {
 		if (text && text[0]) c->hint = str_dup(text);
@@ -1602,6 +1853,9 @@ void ui_pointer(int window, int x, int y, uint8_t buttons, uint8_t pressed,
 		} else if (pc->type == UI_TEXTAREA) {
 			pc->caret = textarea_offset_at(pc, x, cy);
 			dirty(u);
+		} else if (pc->type == UI_TEXTBOX) {
+			pc->caret = textbox_offset_at(pc, x);
+			dirty(u);
 		} else {
 			control_t* over = control_at(u, x, cy);
 			set_hover(u, over ? over->id : 0);
@@ -1667,8 +1921,10 @@ void ui_pointer(int window, int x, int y, uint8_t buttons, uint8_t pressed,
 			scroll_to_pointer(c, cy);
 		} else if (c->type == UI_TEXTBOX) {
 			c->caret = textbox_offset_at(c, x);
+			c->sel = c->caret;             /* dragging selects from here */
 		} else if (c->type == UI_TEXTAREA) {
 			c->caret = textarea_offset_at(c, x, cy);
+			c->sel = c->caret;
 		} else if (c->type == UI_LIST) {
 			int row = c->scroll + (cy - c->y - 4) / list_row_h(c);
 			if (row >= 0 && row < c->count) {
@@ -1793,6 +2049,7 @@ static int control_key(uiwin_t* u, control_t* c, uint32_t key) {
 		if (key == ' ') { c->value = !c->value; notify(u, UI_EVENT_CHANGE, c); return 1; }
 		return 0;
 	case UI_LIST: {
+		key &= ~(uint32_t)RITOS_KEY_SHIFT;
 		int v = c->value, rows = list_rows(c);
 		if (key == RITOS_KEY_UP) v--;
 		else if (key == RITOS_KEY_DOWN) v++;
@@ -1812,21 +2069,47 @@ static int control_key(uiwin_t* u, control_t* c, uint32_t key) {
 	case UI_TEXTAREA: {
 		int area = c->type == UI_TEXTAREA;
 		int changed = 0;
-		if (key == RITOS_KEY_LEFT)       c->caret = prev_char(c, c->caret);
+		int shift = (key & RITOS_KEY_SHIFT) != 0;
+		key &= ~(uint32_t)RITOS_KEY_SHIFT;
+		int navigation = key == RITOS_KEY_LEFT || key == RITOS_KEY_RIGHT ||
+		                 key == RITOS_KEY_HOME || key == RITOS_KEY_END ||
+		                 key == RITOS_KEY_UP || key == RITOS_KEY_DOWN ||
+		                 key == RITOS_KEY_PAGE_UP || key == RITOS_KEY_PAGE_DOWN;
+		if (navigation) {
+			if (ro && area && !shift && (key == RITOS_KEY_UP || key == RITOS_KEY_DOWN ||
+			                             key == RITOS_KEY_PAGE_UP || key == RITOS_KEY_PAGE_DOWN)) {
+				int step = (key == RITOS_KEY_UP || key == RITOS_KEY_DOWN) ? 1 : textarea_rows(c);
+				scroll_by(c, (key == RITOS_KEY_UP || key == RITOS_KEY_PAGE_UP) ? -step : step);
+				dirty(u);
+				return 1;
+			}
+			if (!area && (key == RITOS_KEY_UP || key == RITOS_KEY_DOWN ||
+			              key == RITOS_KEY_PAGE_UP || key == RITOS_KEY_PAGE_DOWN))
+				return 0;
+			/* Shift extends the selection; without it a selection collapses */
+			if (shift) {
+				if (c->sel < 0) c->sel = c->caret;
+			} else if (has_selection(c) && (key == RITOS_KEY_LEFT || key == RITOS_KEY_RIGHT)) {
+				int from, to;
+				selection(c, &from, &to);
+				c->caret = key == RITOS_KEY_LEFT ? from : to;
+				c->sel = -1;
+				key = 0;
+			} else {
+				c->sel = -1;
+			}
+		}
+		if (navigation && key == 0) {
+			/* collapsed above */
+		} else if (key == RITOS_KEY_LEFT)  c->caret = prev_char(c, c->caret);
 		else if (key == RITOS_KEY_RIGHT) c->caret = next_char(c, c->caret);
 		else if (key == RITOS_KEY_HOME) {
 			if (area) { while (c->caret > 0 && c->text[c->caret - 1] != '\n') c->caret--; }
 			else c->caret = 0;
 		} else if (key == RITOS_KEY_END) {
 			if (area) c->caret = line_end(c, c->caret); else c->caret = c->len;
-		} else if (area && (key == RITOS_KEY_UP || key == RITOS_KEY_DOWN ||
-		                    key == RITOS_KEY_PAGE_UP || key == RITOS_KEY_PAGE_DOWN)) {
-			if (ro) {
-				int step = (key == RITOS_KEY_UP || key == RITOS_KEY_DOWN) ? 1 : textarea_rows(c);
-				scroll_by(c, (key == RITOS_KEY_UP || key == RITOS_KEY_PAGE_UP) ? -step : step);
-				dirty(u);
-				return 1;
-			}
+		} else if (key == RITOS_KEY_UP || key == RITOS_KEY_DOWN ||
+		           key == RITOS_KEY_PAGE_UP || key == RITOS_KEY_PAGE_DOWN) {
 			int font = (c->style & 0xF) ? font_for(c->style) : RITOS_FONT_BODY;
 			int line = line_of(c, c->caret);
 			int start = line_start(c, line);
@@ -1839,24 +2122,57 @@ static int control_key(uiwin_t* u, control_t* c, uint32_t key) {
 			int ts = line_start(c, target), te = line_end(c, ts), at = ts;
 			while (at < te && slice_width(c->text, ts, next_char(c, at), font) <= px) at = next_char(c, at);
 			c->caret = at;
+		} else if (key == RITOS_KEY_CTRL('a')) {
+			c->sel = 0;
+			c->caret = c->len;
+		} else if (key == RITOS_KEY_CTRL('c')) {
+			copy_selection(c);
+			return 1;
+		} else if (key == RITOS_KEY_CTRL('x')) {
+			if (ro) { copy_selection(c); return 1; }
+			copy_selection(c);
+			changed = delete_selection(c);
+		} else if (key == RITOS_KEY_CTRL('v')) {
+			if (ro) return 1;
+			delete_selection(c);
+			if (g_clipboard_len) {
+				if (area) {
+					text_insert(c, g_clipboard, g_clipboard_len);
+				} else {
+					/* one line: line breaks become spaces */
+					for (int i = 0; i < g_clipboard_len; i++) {
+						char ch = g_clipboard[i];
+						if (ch == '\r') continue;
+						if (ch == '\n' || ch == '\t') ch = ' ';
+						text_insert(c, &ch, 1);
+					}
+				}
+			}
+			changed = 1;
 		} else if (ro) {
 			return 0;
 		} else if (key == '\b') {
-			if (c->caret > 0) { text_erase(c, prev_char(c, c->caret), c->caret); changed = 1; }
+			if (delete_selection(c)) changed = 1;
+			else if (c->caret > 0) { text_erase(c, prev_char(c, c->caret), c->caret); changed = 1; }
 		} else if (key == RITOS_KEY_DELETE) {
-			if (c->caret < c->len) { text_erase(c, c->caret, next_char(c, c->caret)); changed = 1; }
+			if (delete_selection(c)) changed = 1;
+			else if (c->caret < c->len) { text_erase(c, c->caret, next_char(c, c->caret)); changed = 1; }
 		} else if (key == '\n') {
 			if (!area) { notify(u, UI_EVENT_SUBMIT, c); return 1; }
+			delete_selection(c);
 			char nl = '\n';
 			text_insert(c, &nl, 1); changed = 1;
 		} else if (key == '\t' && area) {
+			delete_selection(c);
 			text_insert(c, "    ", 4); changed = 1;
 		} else if (key >= 32 && key < 127) {
+			delete_selection(c);
 			char ch = (char)key;
 			text_insert(c, &ch, 1); changed = 1;
 		} else {
 			return 0;
 		}
+		if (changed) c->sel = -1;
 		g_caret_on = 1;
 		if (area) textarea_follow_caret(c);
 		if (changed) ws_push(u->window, UI_EVENT_CHANGE, c->id, c->len, 0, 0);
@@ -1947,4 +2263,18 @@ uint32_t ui_next_tick_ms(uint32_t fallback) {
 	uint32_t since = timer_milliseconds() - g_caret_changed;
 	uint32_t left = since >= CARET_BLINK_MS ? 1 : CARET_BLINK_MS - since;
 	return left < fallback ? left : fallback;
+}
+
+/* ── Theme ────────────────────────────────────────────────────────────── */
+
+int ui_get_theme(void) { return g_theme == &g_dark; }
+
+void ui_set_theme(int dark) {
+	const theme_t* t = dark ? &g_dark : &g_light;
+	if (t == g_theme) return;
+	g_theme = t;
+	for (int i = 0; i < UI_MAX_WINDOWS; i++)
+		if (g_ui[i].used) { g_ui[i].urgent = 1; dirty(&g_ui[i]); }
+	/* Programs drawing their own content (canvases, the desktop) redraw */
+	window_broadcast_settings_all();
 }

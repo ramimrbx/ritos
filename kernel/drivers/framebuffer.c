@@ -6,6 +6,7 @@
 #include <bengali_font.h>
 
 extern void* kmalloc(size_t size);
+extern void  kfree(void* p);
 
 /* ─── State ──────────────────────────────────────────────────────────── */
 static uint32_t* g_fb    = 0;
@@ -15,6 +16,12 @@ static int       g_h     = 0;
 static uint32_t  g_pitch = 0;
 static int       g_bpp   = 0;
 static int       g_ready = 0;
+
+/* Display scaling: everything is drawn at the logical size g_w x g_h; the
+ * screen itself is g_phys_w x g_phys_h, and copies to video memory are
+ * scaled by g_scale percent. */
+static int       g_phys_w = 0, g_phys_h = 0;
+static int       g_scale  = 100;
 
 /* Page flipping (when the port's display controller supports it): the
  * back buffer is copied to the hidden VRAM page and the scanout origin
@@ -104,6 +111,9 @@ void fb_init(uint64_t phys_addr, uint32_t pitch, uint32_t width, uint32_t height
     g_pitch = pitch;
     g_w     = (int)width;
     g_h     = (int)height;
+    g_phys_w = g_w;
+    g_phys_h = g_h;
+    g_scale  = 100;
     g_bpp   = bpp;
     size_t sz = (size_t)width * height * 4;
     g_back  = (uint32_t*)kmalloc(sz);
@@ -709,7 +719,8 @@ static int text_layout(const char* s, int x, int y, int font, text_pen_t* t) {
         uint32_t next = i + used < n ? cps[i + used] : 0;
         if (is_prebase_sign(next) || next == 0x09CB || next == 0x09CC) {
             /* Vowel sign written after a conjunct but shown before it;
-             * ো and ৌ wrap around it (ে ... া / ে ... ৗ) */
+             * the two-part signs U+09CB and U+09CC wrap around it (U+09C7 before,
+             * U+09BE or U+09D7 after) */
             uint32_t pre = (next == 0x09CB || next == 0x09CC) ? 0x09C7 : next;
             const bfont_entry_t* pe = bengali_single(bf, pre);
             if (pe) pen += put_bengali(bf, pe, pen, btop, t);
@@ -838,38 +849,73 @@ void fb_wallpaper_thumbnail(int index, uint32_t* dst, int w, int h) {
             dst[y * w + x] = bilinear(blob + 2, ww, wh, (uint32_t)x * sx, (uint32_t)y * sy) | 0xFF000000u;
 }
 
+/* Small machines don't keep the screen-sized copy of the wallpaper: it is
+ * scaled again whenever it is drawn (see fb_set_low_memory) */
+static int g_wp_no_cache = 0;
+void fb_set_low_memory(int low) { g_wp_no_cache = low; }
+int  fb_low_memory(void) { return g_wp_no_cache; }
+
 int fb_draw_wallpaper(void) {
     if (!g_ready || g_wallpaper_count == 0) return 0;
     const uint32_t* blob = g_wallpaper_table[g_wp_selected];
     int ww = (int)blob[0];
     int wh = (int)blob[1];
     if (ww <= 0 || wh <= 0) return 0;
+    const uint32_t* src = blob + 2;
 
-    /* The cache always has the size of the screen, whatever the target */
+    /* The picture always has the size of the screen, whatever the target */
     int sw = g_target_active ? g_screen_w : g_w;
     int sh = g_target_active ? g_screen_h : g_h;
+
+    /* Cover-fit: scale up so both axes are filled, crop the overflow,
+     * keeping the crop centred. 16.16 fixed point, bilinear sampling.
+     * All products stay below 2^31 (source/screen dims are a few
+     * thousand), so plain 32-bit math avoids libgcc 64-bit division */
+    uint32_t sx_step, sy_step;
+    int crop_x = 0, crop_y = 0;
+    if (ww * sh >= sw * wh) {
+        /* source is wider: fit height, crop left/right */
+        sy_step = ((uint32_t)wh << 16) / sh;
+        sx_step = sy_step;
+        crop_x = (ww - sw * wh / sh) / 2;
+    } else {
+        /* source is taller: fit width, crop top/bottom */
+        sx_step = ((uint32_t)ww << 16) / sw;
+        sy_step = sx_step;
+        crop_y = (wh - sh * ww / sw) / 2;
+    }
+
+    int ox = g_target_active ? g_origin_x : 0;
+    int oy = g_target_active ? g_origin_y : 0;
+
+    if (g_wp_no_cache) {
+        /* Scale straight into the target, only where the clip allows */
+        int ty0 = 0, ty1 = g_h, tx0 = 0, tx1 = g_w;
+        if (g_clip_on) {
+            if (g_cy0 > ty0) ty0 = g_cy0;
+            if (g_cy1 < ty1) ty1 = g_cy1;
+            if (g_cx0 > tx0) tx0 = g_cx0;
+            if (g_cx1 < tx1) tx1 = g_cx1;
+        }
+        for (int y = ty0; y < ty1; y++) {
+            int sy = y + oy;
+            if (sy < 0 || sy >= sh) continue;
+            uint32_t fy = ((uint32_t)crop_y << 16) + (uint32_t)sy * sy_step;
+            uint32_t* drow = g_back + (size_t)y * g_w;
+            int x0 = tx0, x1 = tx1;
+            if (x0 + ox < 0) x0 = -ox;
+            if (x1 + ox > sw) x1 = sw - ox;
+            uint32_t fx = ((uint32_t)crop_x << 16) + (uint32_t)(x0 + ox) * sx_step;
+            for (int x = x0; x < x1; x++, fx += sx_step)
+                drow[x] = bilinear(src, ww, wh, fx, fy) | 0xFF000000u;
+        }
+        mark(0, 0, g_w, g_h);
+        return 1;
+    }
 
     if (!g_wp_cache_ok) {
         if (!g_wp_cache) g_wp_cache = (uint32_t*)kmalloc((size_t)sw * sh * 4);
         if (!g_wp_cache) return 0;
-        const uint32_t* src = blob + 2;
-        /* Cover-fit: scale up so both axes are filled, crop the overflow,
-         * keeping the crop centred. 16.16 fixed point, bilinear sampling. */
-        uint32_t sx_step, sy_step;
-        int crop_x = 0, crop_y = 0;
-        /* All products stay below 2^31 (source/screen dims are a few
-         * thousand), so plain 32-bit math avoids libgcc 64-bit division */
-        if (ww * sh >= sw * wh) {
-            /* source is wider: fit height, crop left/right */
-            sy_step = ((uint32_t)wh << 16) / sh;
-            sx_step = sy_step;
-            crop_x = (ww - sw * wh / sh) / 2;
-        } else {
-            /* source is taller: fit width, crop top/bottom */
-            sx_step = ((uint32_t)ww << 16) / sw;
-            sy_step = sx_step;
-            crop_y = (wh - sh * ww / sw) / 2;
-        }
         for (int y = 0; y < sh; y++) {
             uint32_t fy = ((uint32_t)crop_y << 16) + (uint32_t)y * sy_step;
             uint32_t* drow = g_wp_cache + (size_t)y * sw;
@@ -882,8 +928,6 @@ int fb_draw_wallpaper(void) {
     }
 
     /* Copy the part of the screen-sized picture this target covers */
-    int ox = g_target_active ? g_origin_x : 0;
-    int oy = g_target_active ? g_origin_y : 0;
     for (int y = 0; y < g_h; y++) {
         int sy = y + oy;
         if (sy < 0 || sy >= sh) continue;
@@ -935,6 +979,50 @@ void fb_set_cursor_pos(int x, int y) {
     g_cur_x = x; g_cur_y = y;
 }
 
+static inline uint8_t* page_base(int page) {
+    return (uint8_t*)g_fb + (uint32_t)page * (uint32_t)g_phys_h * g_pitch;
+}
+
+/* Scaled copy of a logical rectangle: each screen pixel samples the back
+ * buffer bilinearly (exact pixel doubling at 200%) */
+static void front_copy_scaled(int page, int x1, int y1, int x2, int y2) {
+    int px0 = x1 * g_scale / 100 - 1, py0 = y1 * g_scale / 100 - 1;
+    int px1 = (x2 * g_scale + 99) / 100 + 1, py1 = (y2 * g_scale + 99) / 100 + 1;
+    if (px0 < 0) px0 = 0;
+    if (py0 < 0) py0 = 0;
+    if (px1 > g_phys_w) px1 = g_phys_w;
+    if (py1 > g_phys_h) py1 = g_phys_h;
+    uint8_t* base = page_base(page);
+    uint32_t step = (100u << 16) / (uint32_t)g_scale;      /* logical px per screen px */
+    for (int py = py0; py < py1; py++) {
+        uint32_t* dst = (uint32_t*)(base + (uint32_t)py * g_pitch);
+        int32_t fy = (int32_t)(py * step + step / 2) - 0x8000;
+        if (fy < 0) fy = 0;
+        int sy = fy >> 16, wy = (fy >> 8) & 0xFF;
+        if (sy >= g_h - 1) { sy = g_h - 1; wy = 0; }
+        const uint32_t* r0 = g_back + (size_t)sy * g_w;
+        const uint32_t* r1 = wy ? r0 + g_w : r0;
+        for (int px = px0; px < px1; px++) {
+            int32_t fx = (int32_t)(px * step + step / 2) - 0x8000;
+            if (fx < 0) fx = 0;
+            int sx = fx >> 16, wx = (fx >> 8) & 0xFF;
+            if (sx >= g_w - 1) { sx = g_w - 1; wx = 0; }
+            if (g_scale == 200) { dst[px] = r0[sx]; continue; }
+            uint32_t a = r0[sx], b = wx ? r0[sx + 1] : a;
+            uint32_t c = r1[sx], d = wx ? r1[sx + 1] : c;
+            uint32_t out = 0xFF000000u;
+            for (int shift = 0; shift < 24; shift += 8) {
+                uint32_t ca = (a >> shift) & 0xFF, cb = (b >> shift) & 0xFF;
+                uint32_t cc = (c >> shift) & 0xFF, cd = (d >> shift) & 0xFF;
+                uint32_t top = ca * (256 - wx) + cb * wx;
+                uint32_t bot = cc * (256 - wx) + cd * wx;
+                out |= ((top * (256 - wy) + bot * wy) >> 16) << shift;
+            }
+            dst[px] = out;
+        }
+    }
+}
+
 /* Copy a back-buffer rectangle to the given VRAM page (clipped) */
 static void front_copy(int page, int x, int y, int w, int h) {
     int x1 = x < 0 ? 0 : x;
@@ -942,8 +1030,9 @@ static void front_copy(int page, int x, int y, int w, int h) {
     int x2 = x + w; if (x2 > g_w) x2 = g_w;
     int y2 = y + h; if (y2 > g_h) y2 = g_h;
     if (x1 >= x2 || y1 >= y2) return;
+    if (g_scale != 100) { front_copy_scaled(page, x1, y1, x2, y2); return; }
     size_t bytes = (size_t)(x2 - x1) * 4;
-    uint8_t* base = (uint8_t*)g_fb + (uint32_t)page * (uint32_t)g_h * g_pitch;
+    uint8_t* base = page_base(page);
     for (int py = y1; py < y2; py++) {
         uint32_t* src = g_back + (size_t)py * g_w + x1;
         uint32_t* dst = (uint32_t*)(base + (uint32_t)py * g_pitch) + x1;
@@ -956,9 +1045,37 @@ static void front_copy_rect(int page, const fbrect_t* r) {
 }
 
 /* Alpha-stamp the cursor into the given VRAM page over the scene */
+/* The cursor keeps its size on a scaled screen: in logical pixels it
+ * covers this much */
+static int cursor_logical(int n) { return g_scale == 100 ? n : n * 100 / g_scale + 2; }
+
+static void cursor_stamp_scaled(int page) {
+    uint8_t* base = page_base(page);
+    int cx = g_cur_x * g_scale / 100, cy = g_cur_y * g_scale / 100;
+    for (int sy = 0; sy < g_cur_h; sy++) {
+        int py = cy + sy;
+        if (py < 0 || py >= g_phys_h) continue;
+        uint32_t* frow = (uint32_t*)(base + (uint32_t)py * g_pitch);
+        for (int sx = 0; sx < g_cur_w; sx++) {
+            int px = cx + sx;
+            if (px < 0 || px >= g_phys_w) continue;
+            uint32_t p = g_cur_img[sy * g_cur_w + sx];
+            uint8_t pa = (p >> 24) & 0xFF;
+            if (pa == 0) continue;
+            frow[px] = (pa == 255) ? p : fb_blend_pixel(frow[px] | 0xFF000000u, p);
+        }
+    }
+    g_cur_drawn_x = g_cur_x;
+    g_cur_drawn_y = g_cur_y;
+    g_cur_drawn = 1;
+    g_page_cur[page] = (fbrect_t){ g_cur_x, g_cur_y, g_cur_x + cursor_logical(g_cur_w),
+                                   g_cur_y + cursor_logical(g_cur_h), 1 };
+}
+
 static void cursor_stamp(int page) {
     if (g_cur_w <= 0) { g_cur_drawn = 0; g_page_cur[page].valid = 0; return; }
-    uint8_t* base = (uint8_t*)g_fb + (uint32_t)page * (uint32_t)g_h * g_pitch;
+    if (g_scale != 100) { cursor_stamp_scaled(page); return; }
+    uint8_t* base = page_base(page);
     for (int sy = 0; sy < g_cur_h; sy++) {
         int py = g_cur_y + sy;
         if (py < 0 || py >= g_h) continue;
@@ -1003,7 +1120,7 @@ void fb_flush(void) {
             rect_union(&g_stale[g_page], g_dx0, g_dy0, g_dx1, g_dy1);
         g_dirty = 0;
 
-        fb_hw_flip(t * g_h);
+        fb_hw_flip(t * g_phys_h);
         g_page = t;
         return;
     }
@@ -1012,7 +1129,7 @@ void fb_flush(void) {
      * that rect from the (cursor-free) back buffer — unless the dirty
      * region is about to repaint it anyway. */
     if (g_cur_drawn && (cursor_moved || g_dirty))
-        front_copy(0, g_cur_drawn_x, g_cur_drawn_y, g_cur_w, g_cur_h);
+        front_copy(0, g_cur_drawn_x, g_cur_drawn_y, cursor_logical(g_cur_w), cursor_logical(g_cur_h));
 
     if (g_dirty) {
         front_copy(0, g_dx0, g_dy0, g_dx1 - g_dx0, g_dy1 - g_dy0);
@@ -1096,4 +1213,77 @@ void fb_compose_surface(const uint32_t* src, int sw, int sh,
         }
     }
     mark(x1, y1, x2 - x1, y2 - y1);
+}
+
+/* ─── Display mode ───────────────────────────────────────────────────── */
+
+int __attribute__((weak)) fb_hw_list_modes(uint16_t (*out)[2], int max) {
+    (void)out; (void)max;
+    return 0;
+}
+
+uint32_t __attribute__((weak)) fb_hw_video_memory(void) { return 0; }
+
+int fb_display_modes(int* widths, int* heights, int max) {
+    uint16_t list[16][2];
+    int n = fb_hw_list_modes(list, max < 16 ? max : 16);
+    int have_current = 0;
+    for (int i = 0; i < n; i++) {
+        widths[i] = list[i][0];
+        heights[i] = list[i][1];
+        if (list[i][0] == g_phys_w && list[i][1] == g_phys_h) have_current = 1;
+    }
+    if (!have_current && n < max) { widths[n] = g_phys_w; heights[n] = g_phys_h; n++; }
+    return n;
+}
+
+void fb_display_get(int* width, int* height, int* scale) {
+    *width = g_phys_w; *height = g_phys_h; *scale = g_scale;
+}
+
+/* Switches the screen size and/or the interface scale. Everything on the
+ * screen has to be drawn again afterwards. */
+int fb_display_set(int width, int height, int scale) {
+    if (!g_ready || g_target_active) return 0;
+    if (scale != 100 && scale != 125 && scale != 150 && scale != 175 && scale != 200) return 0;
+    if (width <= 0 || height <= 0) { width = g_phys_w; height = g_phys_h; }
+
+    if (width != g_phys_w || height != g_phys_h) {
+        uint32_t w = (uint32_t)g_phys_w, h = (uint32_t)g_phys_h, pitch = g_pitch;
+        uint8_t bpp = 32;
+        if (!fb_hw_set_mode((uint32_t)width, (uint32_t)height, &w, &h, &pitch, &bpp)) return 0;
+        if ((int)w != width || (int)h != height) return 0;
+        g_phys_w = (int)w; g_phys_h = (int)h; g_pitch = pitch;
+        g_flip = fb_hw_flip_setup((uint64_t)(uint32_t)g_fb, g_phys_w, g_phys_h, 32, &g_pitch) >= 2;
+        g_page = 0;
+    }
+
+    int lw = g_phys_w * 100 / scale, lh = g_phys_h * 100 / scale;
+    if (lw != g_w || lh != g_h || !g_back) {
+        kfree(g_back);
+        g_back = (uint32_t*)kmalloc((size_t)lw * lh * 4);
+        if (!g_back) {
+            /* not enough memory for the new size: fall back to 100% */
+            scale = 100; lw = g_phys_w; lh = g_phys_h;
+            g_back = (uint32_t*)kmalloc((size_t)lw * lh * 4);
+            if (!g_back) { g_ready = 0; return 0; }
+        }
+        for (size_t i = 0; i < (size_t)lw * lh; i++) g_back[i] = 0xFF000000u;
+        g_w = lw; g_h = lh;
+        /* the wallpaper is kept pre-scaled to the screen */
+        kfree(g_wp_cache);
+        g_wp_cache = 0;
+        g_wp_cache_ok = 0;
+    }
+    g_scale = scale;
+    g_stale[0] = (fbrect_t){0, 0, g_w, g_h, 1};
+    g_stale[1] = (fbrect_t){0, 0, g_w, g_h, 1};
+    g_page_cur[0].valid = g_page_cur[1].valid = 0;
+    g_cur_drawn = 0;
+    /* clear the whole screen once (also what lies outside a scaled image) */
+    for (int page = 0; page < (g_flip ? 2 : 1); page++)
+        for (int y = 0; y < g_phys_h; y++)
+            memset(page_base(page) + (uint32_t)y * g_pitch, 0, (size_t)g_phys_w * 4);
+    mark(0, 0, g_w, g_h);
+    return 1;
 }
