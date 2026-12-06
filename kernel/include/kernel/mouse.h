@@ -14,6 +14,7 @@ typedef struct MouseState {
 	int pixel_x;    /* exact pixel position, 0..1023   */
 	int pixel_y;    /* exact pixel position, 0..767    */
 	uint8_t buttons;
+	int8_t  wheel;  /* wheel notches, positive = towards the user (down) */
 } MouseState;
 
 void mouse_init(void);

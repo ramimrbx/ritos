@@ -5,7 +5,7 @@
 
 namespace rit {
 
-#define VFS_MAX_FILES 64
+#define VFS_MAX_FILES 128
 static VirtualFile g_files[VFS_MAX_FILES];
 static int g_file_count = 0;
 

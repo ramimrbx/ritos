@@ -90,3 +90,5 @@ _start:
 
 /* Set size of _start symbol. */
 .size _start, . - _start
+
+.section .note.GNU-stack,"",@progbits

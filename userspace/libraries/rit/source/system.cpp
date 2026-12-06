@@ -16,6 +16,8 @@
 #include <kernel/user_layout.h>
 #include <kernel/window_server.h>
 #include <kernel/syscall.h>
+#include <kernel/ui_toolkit.h>
+#include <kernel/string.h>
 
 namespace rit {
 
@@ -476,10 +478,109 @@ static int api_spawn(const char* name_or_path) {
 	/* One window per app: a running app comes to the front instead */
 	int running = process_find_by_program(path);
 	if (running > 0 && window_activate_program(running)) return running;
-	return process_spawn(path, syscall_gate_table());
+	return process_spawn(path, 0);
 }
 
 static void api_exit_program(int code) { process_exit_current(code); }
+
+/* ── Version 4: copied file access, processes, wallpapers ─────────────── */
+
+static bool starts_with(const char* s, const char* prefix) {
+	if (!prefix) return true;
+	while (*prefix) if (*s++ != *prefix++) return false;
+	return true;
+}
+
+static int api_vfs_size(const char* path) {
+	if (!path) return -1;
+	int length = 0;
+	const char* data = rit::VFS::read_file(path, &length);
+	return data ? length : -1;
+}
+
+/* Copies a file into the program's buffer: up to max bytes, then a
+ * terminating zero if there is room. Returns the file's full length. */
+static int api_vfs_read(const char* path, char* buffer, int max) {
+	if (!path || !buffer || max <= 0) return -1;
+	int length = 0;
+	const char* data = rit::VFS::read_file(path, &length);
+	if (!data) return -1;
+	int n = length < max ? length : max;
+	if (n > 0) memcpy(buffer, data, (size_t)n);
+	if (n < max) buffer[n] = '\0';
+	return length;
+}
+
+/* Names of files whose path starts with prefix, each in a name_size slot */
+static int api_vfs_list(const char* prefix, char* names, int name_size, int max) {
+	static const char* all[256];
+	int total = rit::VFS::get_file_list(all, 256);
+	int n = 0;
+	for (int i = 0; i < total && n < max; i++) {
+		if (!starts_with(all[i], prefix)) continue;
+		char* slot = names + n * name_size;
+		int k = 0;
+		while (all[i][k] && k < name_size - 1) { slot[k] = all[i][k]; k++; }
+		slot[k] = '\0';
+		n++;
+	}
+	return n;
+}
+
+static int api_process_list(ritos_process_info* out, int max) {
+	static ritos_process_info_k list[64];
+	static ritos_window_entry windows[64];
+	if (max > 64) max = 64;
+	int n = process_info_list(list, max);
+	int wn = window_list(windows, 64);
+	for (int i = 0; i < n; i++) {
+		out[i].pid = list[i].pid;
+		int k = 0;
+		while (list[i].name[k] && k < 31) { out[i].name[k] = list[i].name[k]; k++; }
+		out[i].name[k] = '\0';
+		out[i].memory_kb = list[i].memory_kb;
+		out[i].windows = 0;
+		for (int w = 0; w < wn; w++) if (windows[w].pid == list[i].pid) out[i].windows++;
+	}
+	return n;
+}
+
+static int api_process_kill(int pid) {
+	if (pid <= 1) return 0;          /* the desktop stays */
+	return process_terminate(pid);
+}
+
+static int  api_wallpaper_count() { return fb_wallpaper_count(); }
+static int  api_wallpaper_get() { return fb_wallpaper_selected(); }
+static void api_wallpaper_set(int index) {
+	if (index == fb_wallpaper_selected()) return;
+	fb_select_wallpaper(index);
+	window_broadcast_settings();
+}
+static int api_wallpaper_thumbnail(int index, uint32_t* out, int w, int h) {
+	if (index < 0 || index >= fb_wallpaper_count()) return 0;
+	fb_wallpaper_thumbnail(index, out, w, h);
+	return 1;
+}
+
+static int api_sysinfo(ritos_sysinfo* out) {
+	out->memory_total = pmm_total_bytes();
+	out->memory_free = pmm_free_bytes();
+	uint32_t idle = scheduler_idle_permille();
+	out->cpu_load_permille = idle > 1000 ? 0 : 1000 - idle;
+	out->uptime_ms = timer_milliseconds();
+	out->processes = process_count();
+	out->screen_width = fb_screen_width();
+	out->screen_height = fb_screen_height();
+	const char* v = "0.8.0";
+	int i = 0;
+	while (v[i] && i < 15) { out->version[i] = v[i]; i++; }
+	out->version[i] = '\0';
+	return 1;
+}
+
+static void api_fb_draw_line(int x0, int y0, int x1, int y1, int t, uint32_t c) { ::fb_draw_line(x0, y0, x1, y1, t, c); }
+static void api_fb_clear(uint32_t c) { ::fb_clear(c); }
 
 static const RitOS_API g_api_table = {
 	.version = RITOS_API_VERSION,
@@ -559,12 +660,43 @@ static const RitOS_API g_api_table = {
 	.wait_event = window_wait_event,
 	.spawn = api_spawn,
 	.exit_program = api_exit_program,
+	.vfs_read = api_vfs_read,
+	.vfs_size = api_vfs_size,
+	.vfs_list = api_vfs_list,
+	.process_list = api_process_list,
+	.process_kill = api_process_kill,
+	.fb_draw_line = api_fb_draw_line,
+	.fb_clear = api_fb_clear,
+	.wallpaper_count = api_wallpaper_count,
+	.wallpaper_get = api_wallpaper_get,
+	.wallpaper_set = api_wallpaper_set,
+	.wallpaper_thumbnail = api_wallpaper_thumbnail,
+	.sysinfo = api_sysinfo,
+	.ui_window_create = ui_window_create,
+	.ui_create = ui_create,
+	.ui_destroy = ui_destroy,
+	.ui_set = ui_set,
+	.ui_get = ui_get,
+	.ui_set_text = ui_set_text,
+	.ui_append_text = ui_append_text,
+	.ui_get_text = ui_get_text,
+	.ui_list_add = ui_list_add,
+	.ui_set_image = ui_set_image,
+	.ui_canvas_begin = ui_canvas_begin,
+	.ui_canvas_end = ui_canvas_end,
+	.ui_menu = ui_menu,
+	.ui_dialog = ui_dialog,
 };
 
 namespace rit {
 const RitOS_API* System::get_api_table() {
 	return &g_api_table;
 }
+}
+
+/* Raw contents of a file, for the kernel's own use (window icons) */
+extern "C" const char* kernel_vfs_data(const char* path, int* length) {
+	return rit::VFS::read_file(path, length);
 }
 
 /* Used by the process loader in the kernel core */

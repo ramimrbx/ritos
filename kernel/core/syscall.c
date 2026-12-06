@@ -8,8 +8,14 @@
 #include <rit/ritos_api.h>
 
 /*
- * Kernel half of the system gate (see syscall.h) plus the small runtime
- * that serves memory allocation and app launching inside each process.
+ * Kernel side of the system gate (see syscall.h).
+ *
+ * Programs reach the kernel only through `int 0x80` with a call number
+ * (the RitOS_API slot) and a pointer to their stack arguments. Before a
+ * call runs, every pointer it receives is checked: memory the kernel will
+ * write into must be writable program memory, and memory it reads from
+ * must belong to the program, so no call can be used to read or change
+ * kernel memory or another program.
  */
 
 #define API_SLOT(field) (offsetof(struct RitOS_API, field) / sizeof(void*))
@@ -18,18 +24,23 @@ typedef uint32_t (*syscall_function_t)(uint32_t, uint32_t, uint32_t, uint32_t,
                                        uint32_t, uint32_t, uint32_t, uint32_t);
 
 static const struct RitOS_API* g_kernel_api = 0;
-static void*                   g_dispatch[SYSCALL_API_SLOTS];
-static struct RitOS_API        g_gate_table;
+static void*   g_dispatch[SYSCALL_API_SLOTS];
+/* Arguments that are pointers the kernel reads (bit n = argument n);
+ * each must be null or inside the program's half of memory */
+static uint8_t g_pointer_args[SYSCALL_API_SLOTS];
 
-extern char system_gate_stubs[];
-extern char system_gate_exit[];
-
-/* ── Pointer checks for calls that write into program memory ──────────── */
+/* ── Pointer checks ───────────────────────────────────────────────────── */
 
 static int writable(uint32_t address, uint32_t size) {
 	return vm_is_user_range(address, size) && vm_user_accessible(address, size, 1);
 }
+
+static int readable(uint32_t address, uint32_t size) {
+	return vm_is_user_range(address, size) && vm_user_accessible(address, size, 0);
+}
+
 #define NEED_WRITABLE(p, size) do { if (!writable((uint32_t)(p), (size))) return 0; } while (0)
+#define NEED_READABLE(p, size) do { if (!readable((uint32_t)(p), (size))) return 0; } while (0)
 
 static uint32_t checked_poll_mouse(uint32_t x, uint32_t y, uint32_t b) {
 	NEED_WRITABLE(x, 4); NEED_WRITABLE(y, 4); NEED_WRITABLE(b, 1);
@@ -58,18 +69,6 @@ static uint32_t checked_get_date(uint32_t y, uint32_t m, uint32_t d) {
 	return 0;
 }
 
-static uint32_t checked_vfs_read_file(uint32_t name, uint32_t length) {
-	if (length) NEED_WRITABLE(length, 4);
-	return (uint32_t)g_kernel_api->vfs_read_file((const char*)name, (int*)length);
-}
-
-static uint32_t checked_vfs_get_file_list(uint32_t names, uint32_t max) {
-	if ((int)max <= 0) return 0;
-	if (max > 4096) max = 4096;
-	NEED_WRITABLE(names, max * sizeof(char*));
-	return (uint32_t)g_kernel_api->vfs_get_file_list((const char**)names, (int)max);
-}
-
 static uint32_t checked_storage_describe(uint32_t out, uint32_t max) {
 	if ((int)max <= 0) return 0;
 	NEED_WRITABLE(out, max);
@@ -78,26 +77,106 @@ static uint32_t checked_storage_describe(uint32_t out, uint32_t max) {
 
 static uint32_t checked_window_info(uint32_t id, uint32_t out) {
 	NEED_WRITABLE(out, sizeof(ritos_window_info));
-	return (uint32_t)window_info((int)id, (ritos_window_info*)out);
+	return (uint32_t)g_kernel_api->window_info((int)id, (ritos_window_info*)out);
 }
 
 static uint32_t checked_window_list(uint32_t out, uint32_t max) {
 	if ((int)max <= 0) return 0;
 	if (max > 64) max = 64;
 	NEED_WRITABLE(out, max * sizeof(ritos_window_entry));
-	return (uint32_t)window_list((ritos_window_entry*)out, (int)max);
+	return (uint32_t)g_kernel_api->window_list((ritos_window_entry*)out, (int)max);
 }
 
 static uint32_t checked_wait_event(uint32_t out, uint32_t timeout) {
 	NEED_WRITABLE(out, sizeof(ritos_event));
-	return (uint32_t)window_wait_event((ritos_event*)out, timeout);
+	return (uint32_t)g_kernel_api->wait_event((ritos_event*)out, timeout);
 }
 
-/* ── Drawing goes into the program's own window ──────────────────────────
+static uint32_t checked_vfs_read(uint32_t path, uint32_t buffer, uint32_t max) {
+	if ((int)max <= 0) return 0;
+	NEED_WRITABLE(buffer, max);
+	return (uint32_t)g_kernel_api->vfs_read((const char*)path, (char*)buffer, (int)max);
+}
+
+static uint32_t checked_vfs_list(uint32_t prefix, uint32_t names, uint32_t size, uint32_t max) {
+	if ((int)max <= 0 || (int)size <= 0 || size > 1024 || max > 4096) return 0;
+	NEED_WRITABLE(names, size * max);
+	return (uint32_t)g_kernel_api->vfs_list((const char*)prefix, (char*)names, (int)size, (int)max);
+}
+
+static uint32_t checked_process_list(uint32_t out, uint32_t max) {
+	if ((int)max <= 0) return 0;
+	if (max > 64) max = 64;
+	NEED_WRITABLE(out, max * sizeof(ritos_process_info));
+	return (uint32_t)g_kernel_api->process_list((ritos_process_info*)out, (int)max);
+}
+
+static uint32_t checked_wallpaper_thumbnail(uint32_t index, uint32_t out, uint32_t w, uint32_t h) {
+	if ((int)w <= 0 || (int)h <= 0 || w > 1024 || h > 1024) return 0;
+	NEED_WRITABLE(out, w * h * 4);
+	return (uint32_t)g_kernel_api->wallpaper_thumbnail((int)index, (uint32_t*)out, (int)w, (int)h);
+}
+
+static uint32_t checked_sysinfo(uint32_t out) {
+	NEED_WRITABLE(out, sizeof(ritos_sysinfo));
+	return (uint32_t)g_kernel_api->sysinfo((ritos_sysinfo*)out);
+}
+
+static uint32_t checked_ui_get_text(uint32_t window, uint32_t control, uint32_t out, uint32_t max) {
+	if ((int)max <= 0) return 0;
+	if (max > 1024 * 1024) max = 1024 * 1024;
+	NEED_WRITABLE(out, max);
+	return (uint32_t)g_kernel_api->ui_get_text((int)window, (int)control, (char*)out, (int)max);
+}
+
+static uint32_t checked_ui_set_image(uint32_t window, uint32_t control, uint32_t argb,
+                                     uint32_t w, uint32_t h) {
+	if (argb) {
+		if ((int)w <= 0 || (int)h <= 0 || w > 4096 || h > 4096) return 0;
+		NEED_READABLE(argb, w * h * 4);
+	}
+	return (uint32_t)g_kernel_api->ui_set_image((int)window, (int)control,
+	                                            (const uint32_t*)argb, (int)w, (int)h);
+}
+
+static uint32_t checked_ui_menu(uint32_t window, uint32_t items, uint32_t count,
+                                uint32_t x, uint32_t y) {
+	if ((int)count <= 0 || count > 24) return (uint32_t)-1;
+	if (!readable(items, count * sizeof(ritos_menu_item))) return (uint32_t)-1;
+	const ritos_menu_item* m = (const ritos_menu_item*)items;
+	for (uint32_t i = 0; i < count; i++)
+		if (m[i].text && !vm_is_user_range((uint32_t)m[i].text, 1)) return (uint32_t)-1;
+	return (uint32_t)g_kernel_api->ui_menu((int)window, m, (int)count, (int)x, (int)y);
+}
+
+static uint32_t checked_window_create(uint32_t spec) {
+	if (!readable(spec, sizeof(ritos_window_spec))) return (uint32_t)-1;
+	const ritos_window_spec* s = (const ritos_window_spec*)spec;
+	if (s->title && !vm_is_user_range((uint32_t)s->title, 1)) return (uint32_t)-1;
+	return (uint32_t)g_kernel_api->window_create(s);
+}
+
+static uint32_t checked_blit(uint32_t pixels, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+	if ((int)w <= 0 || (int)h <= 0 || w > 4096 || h > 4096) return 0;
+	NEED_READABLE(pixels, w * h * 4);
+	g_kernel_api->fb_blit_argb((const uint32_t*)pixels, (int)x, (int)y, (int)w, (int)h);
+	return 0;
+}
+
+static uint32_t checked_blit_scaled(uint32_t src, uint32_t sw, uint32_t sh, uint32_t dx,
+                                    uint32_t dy, uint32_t dw, uint32_t dh) {
+	if ((int)sw <= 0 || (int)sh <= 0 || sw > 4096 || sh > 4096) return 0;
+	NEED_READABLE(src, sw * sh * 4);
+	g_kernel_api->fb_blit_argb_scaled((const uint32_t*)src, (int)sw, (int)sh,
+	                                  (int)dx, (int)dy, (int)dw, (int)dh);
+	return 0;
+}
+
+/* ── Drawing goes into the program's own window or canvas ────────────────
  * For every drawing call the kernel switches the framebuffer target to the
- * surface the program chose with window_begin_paint, and moves the
- * coordinates by the paint origin. Programs never draw on the screen
- * itself; the compositor does. */
+ * surface the program chose (window_begin_paint / ui_canvas_begin) and
+ * moves the coordinates by the paint origin. Programs never draw on the
+ * screen itself; the compositor does. */
 
 static uint8_t g_draw_call[SYSCALL_API_SLOTS];
 static int8_t  g_draw_x[SYSCALL_API_SLOTS], g_draw_y[SYSCALL_API_SLOTS];
@@ -112,23 +191,21 @@ static void draw_call(uint32_t slot, int x_argument, int y_argument) {
 static void setup_draw_calls(void) {
 	memset(g_draw_call, 0, sizeof(g_draw_call));
 	memset(g_present_call, 0, sizeof(g_present_call));
-	draw_call(API_SLOT(draw_char), -1, -1);
-	draw_call(API_SLOT(clear_screen), -1, -1);
 	draw_call(API_SLOT(fb_fill_rect), 0, 1);
 	draw_call(API_SLOT(fb_fill_rect_blend), 0, 1);
 	draw_call(API_SLOT(fb_blit_argb), 1, 2);
-	draw_call(API_SLOT(fb_draw_string_px), 3, 4);
 	draw_call(API_SLOT(fb_fill_grad_v), 0, 1);
 	draw_call(API_SLOT(fb_fill_grad_h), 0, 1);
 	draw_call(API_SLOT(fb_fill_rounded_rect), 0, 1);
 	draw_call(API_SLOT(fb_fill_circle), 0, 1);
 	draw_call(API_SLOT(fb_draw_hline_px), 0, 1);
 	draw_call(API_SLOT(fb_blit_argb_scaled), 3, 4);
-	draw_call(API_SLOT(fb_draw_string_scaled), 2, 3);
 	draw_call(API_SLOT(fb_draw_wallpaper), -1, -1);
 	draw_call(API_SLOT(fb_draw_text), 1, 2);
 	draw_call(API_SLOT(fb_stroke_rounded_rect), 0, 1);
 	draw_call(API_SLOT(fb_shadow_rounded_rect), 0, 1);
+	draw_call(API_SLOT(fb_draw_line), 0, 1);
+	draw_call(API_SLOT(fb_clear), -1, -1);
 	g_present_call[API_SLOT(flush)] = 1;
 	g_present_call[API_SLOT(fb_flush_px)] = 1;
 }
@@ -137,6 +214,8 @@ static uint32_t run_draw_call(syscall_function_t f, uint32_t number, uint32_t* a
 	uint32_t* pixels;
 	int width, height, ox, oy;
 	if (!window_paint_target(&pixels, &width, &height, &ox, &oy)) return 0;
+	/* fb_draw_line has a second point to move as well */
+	if (number == API_SLOT(fb_draw_line)) { a[2] -= (uint32_t)ox; a[3] -= (uint32_t)oy; }
 	if (g_draw_x[number] >= 0) a[(int)g_draw_x[number]] -= (uint32_t)ox;
 	if (g_draw_y[number] >= 0) a[(int)g_draw_y[number]] -= (uint32_t)oy;
 	fb_target_set(pixels, width, height, ox, oy);
@@ -147,72 +226,104 @@ static uint32_t run_draw_call(syscall_function_t f, uint32_t number, uint32_t* a
 
 /* ── Setup ────────────────────────────────────────────────────────────── */
 
-/* Runs in user mode, inside each program: see the bottom of this file */
-static void* gate_allocate(size_t size);
-static void  gate_free(void* pointer);
-static void  gate_launch_app(const char* title);
-static void  gate_register_launch_handler(void (*handler)(const char* title));
+static void pointer_arg(uint32_t slot, int argument) {
+	g_pointer_args[slot] |= (uint8_t)(1u << argument);
+}
+
+static void setup_pointer_args(void) {
+	memset(g_pointer_args, 0, sizeof(g_pointer_args));
+	pointer_arg(API_SLOT(print), 0);
+	pointer_arg(API_SLOT(println), 0);
+	pointer_arg(API_SLOT(vfs_exists), 0);
+	pointer_arg(API_SLOT(vfs_create_file), 0); pointer_arg(API_SLOT(vfs_create_file), 1);
+	pointer_arg(API_SLOT(vfs_write_file), 0);  pointer_arg(API_SLOT(vfs_write_file), 1);
+	pointer_arg(API_SLOT(vfs_delete_file), 0);
+	pointer_arg(API_SLOT(vfs_rename_file), 0); pointer_arg(API_SLOT(vfs_rename_file), 1);
+	pointer_arg(API_SLOT(load_rbx), 0);
+	pointer_arg(API_SLOT(storage_export), 0);
+	pointer_arg(API_SLOT(storage_delete), 0);
+	pointer_arg(API_SLOT(storage_rename), 0); pointer_arg(API_SLOT(storage_rename), 1);
+	pointer_arg(API_SLOT(fb_draw_text), 0);
+	pointer_arg(API_SLOT(fb_text_width), 0);
+	pointer_arg(API_SLOT(window_set_title), 1);
+	pointer_arg(API_SLOT(spawn), 0);
+	pointer_arg(API_SLOT(vfs_read), 0);
+	pointer_arg(API_SLOT(vfs_size), 0);
+	pointer_arg(API_SLOT(vfs_list), 0);
+	pointer_arg(API_SLOT(ui_window_create), 0);
+	pointer_arg(API_SLOT(ui_create), 6);
+	pointer_arg(API_SLOT(ui_set_text), 2);
+	pointer_arg(API_SLOT(ui_append_text), 2);
+	pointer_arg(API_SLOT(ui_list_add), 2); pointer_arg(API_SLOT(ui_list_add), 3);
+	pointer_arg(API_SLOT(ui_dialog), 1); pointer_arg(API_SLOT(ui_dialog), 2);
+	pointer_arg(API_SLOT(ui_dialog), 3);
+}
 
 void syscall_init(const void* kernel_api) {
 	g_kernel_api = (const struct RitOS_API*)kernel_api;
 	const uint32_t slots = sizeof(struct RitOS_API) / sizeof(void*);
 
-	/* Kernel side: every API function is callable as is ... */
+	/* Every API function is callable as is ... */
 	memset(g_dispatch, 0, sizeof(g_dispatch));
 	memcpy(g_dispatch, kernel_api, slots * sizeof(void*));
 	g_dispatch[0] = 0;                              /* version is data */
 
 	/* ... except the ones that write through program pointers ... */
-	g_dispatch[API_SLOT(poll_mouse)]        = (void*)checked_poll_mouse;
-	g_dispatch[API_SLOT(poll_mouse_px)]     = (void*)checked_poll_mouse_px;
-	g_dispatch[API_SLOT(poll_keyboard)]     = (void*)checked_poll_keyboard;
-	g_dispatch[API_SLOT(get_time)]          = (void*)checked_get_time;
-	g_dispatch[API_SLOT(get_date)]          = (void*)checked_get_date;
-	g_dispatch[API_SLOT(vfs_read_file)]     = (void*)checked_vfs_read_file;
-	g_dispatch[API_SLOT(vfs_get_file_list)] = (void*)checked_vfs_get_file_list;
-	g_dispatch[API_SLOT(storage_describe)]  = (void*)checked_storage_describe;
+	g_dispatch[API_SLOT(poll_mouse)]          = (void*)checked_poll_mouse;
+	g_dispatch[API_SLOT(poll_mouse_px)]       = (void*)checked_poll_mouse_px;
+	g_dispatch[API_SLOT(poll_keyboard)]       = (void*)checked_poll_keyboard;
+	g_dispatch[API_SLOT(get_time)]            = (void*)checked_get_time;
+	g_dispatch[API_SLOT(get_date)]            = (void*)checked_get_date;
+	g_dispatch[API_SLOT(storage_describe)]    = (void*)checked_storage_describe;
+	g_dispatch[API_SLOT(window_info)]         = (void*)checked_window_info;
+	g_dispatch[API_SLOT(window_list)]         = (void*)checked_window_list;
+	g_dispatch[API_SLOT(wait_event)]          = (void*)checked_wait_event;
+	g_dispatch[API_SLOT(vfs_read)]            = (void*)checked_vfs_read;
+	g_dispatch[API_SLOT(vfs_list)]            = (void*)checked_vfs_list;
+	g_dispatch[API_SLOT(process_list)]        = (void*)checked_process_list;
+	g_dispatch[API_SLOT(wallpaper_thumbnail)] = (void*)checked_wallpaper_thumbnail;
+	g_dispatch[API_SLOT(sysinfo)]             = (void*)checked_sysinfo;
+	g_dispatch[API_SLOT(ui_get_text)]         = (void*)checked_ui_get_text;
+	/* ... read structures or pixel blocks of a known size ... */
+	g_dispatch[API_SLOT(ui_set_image)]        = (void*)checked_ui_set_image;
+	g_dispatch[API_SLOT(ui_menu)]             = (void*)checked_ui_menu;
+	g_dispatch[API_SLOT(window_create)]       = (void*)checked_window_create;
+	g_dispatch[API_SLOT(fb_blit_argb)]        = (void*)checked_blit;
+	g_dispatch[API_SLOT(fb_blit_argb_scaled)] = (void*)checked_blit_scaled;
 
-	g_dispatch[API_SLOT(window_info)]       = (void*)checked_window_info;
-	g_dispatch[API_SLOT(window_list)]       = (void*)checked_window_list;
-	g_dispatch[API_SLOT(wait_event)]        = (void*)checked_wait_event;
-	setup_draw_calls();
-
-	/* ... and the ones a program never gets from the kernel */
+	/* ... and the ones only the kernel itself may use: they hand out
+	 * kernel memory or reach the hardware directly */
 	g_dispatch[API_SLOT(kmalloc)]                 = 0;
 	g_dispatch[API_SLOT(kfree)]                   = 0;
 	g_dispatch[API_SLOT(launch_app)]              = 0;
 	g_dispatch[API_SLOT(register_launch_handler)] = 0;
+	g_dispatch[API_SLOT(get_screen_buffer)]       = 0;
+	g_dispatch[API_SLOT(vfs_read_file)]           = 0;   /* copies: vfs_read */
+	g_dispatch[API_SLOT(vfs_get_file_list)]       = 0;   /* copies: vfs_list */
+	g_dispatch[API_SLOT(draw_char)]               = 0;
+	g_dispatch[API_SLOT(clear_screen)]            = 0;
+	g_dispatch[API_SLOT(set_color)]               = 0;
+	g_dispatch[API_SLOT(init_mouse)]              = 0;
+	g_dispatch[API_SLOT(fb_draw_string_px)]       = 0;
+	g_dispatch[API_SLOT(fb_draw_string_scaled)]   = 0;
 
-	/* Program side: stubs for everything, local runtime for the rest */
-	uint32_t* gate = (uint32_t*)&g_gate_table;
-	for (uint32_t i = 0; i < slots; i++)
-		gate[i] = (uint32_t)system_gate_stubs + i * 16;
-	g_gate_table.version                 = g_kernel_api->version;
-	g_gate_table.kmalloc                 = gate_allocate;
-	g_gate_table.kfree                   = gate_free;
-	g_gate_table.launch_app              = gate_launch_app;
-	g_gate_table.register_launch_handler = gate_register_launch_handler;
-}
-
-const void* syscall_gate_table(void) {
-	return &g_gate_table;
-}
-
-uint32_t syscall_exit_trampoline(void) {
-	return (uint32_t)system_gate_exit;
+	setup_pointer_args();
+	setup_draw_calls();
 }
 
 uint32_t syscall_dispatch(uint32_t number, uint32_t argument_pointer) {
 	uint32_t a[SYSCALL_MAX_ARGUMENTS];
-	if (!vm_is_user_range(argument_pointer, sizeof(a)) ||
-	    !vm_user_accessible(argument_pointer, sizeof(a), 0)) {
+	if (!readable(argument_pointer, sizeof(a)))
 		process_fault_current("Bad system call arguments", 0, argument_pointer);
-	}
 	memcpy(a, (const void*)argument_pointer, sizeof(a));
 
 	if (number < SYSCALL_API_SLOTS) {
 		syscall_function_t f = (syscall_function_t)g_dispatch[number];
 		if (!f) return 0;
+		/* Pointers the kernel will read must point into the program */
+		uint8_t pointers = g_pointer_args[number];
+		for (int i = 0; pointers; i++, pointers >>= 1)
+			if ((pointers & 1) && a[i] && !vm_is_user_range(a[i], 1)) return 0;
 		if (window_server_running()) {
 			/* The screen belongs to the compositor */
 			if (g_draw_call[number]) return run_draw_call(f, number, a);
@@ -225,7 +336,6 @@ uint32_t syscall_dispatch(uint32_t number, uint32_t argument_pointer) {
 			    number == API_SLOT(poll_mouse_px) || number == API_SLOT(fb_set_cursor_image) ||
 			    number == API_SLOT(fb_set_cursor_pos))
 				return 0;
-			/* Input belongs to windows now: waiting for it is a nap */
 			if (number == API_SLOT(wait_for_input)) {
 				scheduler_sleep_ms(a[0] ? a[0] : 50);
 				return 0;
@@ -240,124 +350,4 @@ uint32_t syscall_dispatch(uint32_t number, uint32_t argument_pointer) {
 	case SYSCALL_YIELD:    scheduler_yield(); return 0;
 	default:               return 0;
 	}
-}
-
-/* ══ Per-process runtime (user mode) ══════════════════════════════════════
- *
- * Everything below runs in ring 3 inside the calling program. Its state
- * lives in the process's own runtime page, so processes never share it.
- * Only raw gate traps are used to reach the kernel.
- */
-
-#define GATE_MAGIC_USED 0xA110C8EDu
-#define GATE_MAGIC_FREE 0xF7EEB10Cu
-#define GATE_MIN_SPLIT  32u
-#define GATE_GROW_STEP  0x10000u
-
-typedef struct gate_block {
-	uint32_t magic;
-	uint32_t size;
-	struct gate_block* prev;
-	struct gate_block* next;
-} gate_block_t;
-
-typedef struct {
-	void (*launch_handler)(const char* title);
-	uint32_t      heap_break;    /* end of the area handed out so far */
-	uint32_t      heap_mapped;   /* end of what the kernel has mapped  */
-	gate_block_t* head;
-	gate_block_t* tail;
-} gate_runtime_t;
-
-#define RUNTIME ((gate_runtime_t*)USER_RUNTIME_PAGE)
-
-static inline uint32_t gate_trap(uint32_t number, uint32_t* arguments) {
-	uint32_t result;
-	__asm__ volatile("int $0x80" : "=a"(result)
-	                 : "a"(number), "b"(arguments) : "memory");
-	return result;
-}
-
-void syscall_prepare_process_runtime(void) {
-	gate_runtime_t* r = RUNTIME;
-	memset(r, 0, sizeof(*r));
-	r->heap_break  = USER_HEAP_BASE;
-	r->heap_mapped = USER_HEAP_BASE;
-}
-
-static int gate_grow(uint32_t needed_end) {
-	gate_runtime_t* r = RUNTIME;
-	if (needed_end <= r->heap_mapped) return 1;
-	uint32_t want = (needed_end + GATE_GROW_STEP - 1) & ~(GATE_GROW_STEP - 1);
-	uint32_t args[SYSCALL_MAX_ARGUMENTS] = { want };
-	r->heap_mapped = gate_trap(SYSCALL_HEAP_END, args);
-	return r->heap_mapped >= needed_end;
-}
-
-static void* gate_allocate(size_t size) {
-	gate_runtime_t* r = RUNTIME;
-	if (size == 0) size = 1;
-	if (size > USER_HEAP_END - USER_HEAP_BASE) return 0;
-	size = (size + 15) & ~15u;
-
-	for (gate_block_t* b = r->head; b; b = b->next) {
-		if (b->magic != GATE_MAGIC_FREE || b->size < size) continue;
-		if (b->size >= size + sizeof(gate_block_t) + GATE_MIN_SPLIT) {
-			gate_block_t* n = (gate_block_t*)((uint8_t*)(b + 1) + size);
-			n->magic = GATE_MAGIC_FREE;
-			n->size  = b->size - size - sizeof(gate_block_t);
-			n->prev  = b;
-			n->next  = b->next;
-			if (b->next) b->next->prev = n; else r->tail = n;
-			b->next = n;
-			b->size = size;
-		}
-		b->magic = GATE_MAGIC_USED;
-		uint8_t* p = (uint8_t*)(b + 1);
-		for (uint32_t i = 0; i < b->size; i++) p[i] = 0;
-		return p;
-	}
-
-	uint32_t start = r->heap_break;
-	uint32_t end   = start + sizeof(gate_block_t) + size;
-	if (end > USER_HEAP_END || end < start || !gate_grow(end)) return 0;
-	gate_block_t* b = (gate_block_t*)start;
-	b->magic = GATE_MAGIC_USED;
-	b->size  = size;
-	b->prev  = r->tail;
-	b->next  = 0;
-	if (r->tail) r->tail->next = b; else r->head = b;
-	r->tail = b;
-	r->heap_break = end;
-	return b + 1;        /* fresh pages are already zero */
-}
-
-static void gate_free(void* pointer) {
-	if (!pointer) return;
-	gate_block_t* b = ((gate_block_t*)pointer) - 1;
-	if ((uint32_t)b < USER_HEAP_BASE || (uint32_t)b >= RUNTIME->heap_break) return;
-	if (b->magic != GATE_MAGIC_USED) return;
-	b->magic = GATE_MAGIC_FREE;
-	gate_runtime_t* r = RUNTIME;
-	if (b->next && b->next->magic == GATE_MAGIC_FREE) {
-		gate_block_t* n = b->next;
-		b->size += sizeof(gate_block_t) + n->size;
-		b->next  = n->next;
-		if (n->next) n->next->prev = b; else r->tail = b;
-	}
-	if (b->prev && b->prev->magic == GATE_MAGIC_FREE) {
-		gate_block_t* p = b->prev;
-		p->size += sizeof(gate_block_t) + b->size;
-		p->next  = b->next;
-		if (b->next) b->next->prev = p; else r->tail = p;
-	}
-}
-
-static void gate_launch_app(const char* title) {
-	if (RUNTIME->launch_handler) RUNTIME->launch_handler(title);
-	else g_gate_table.spawn(title);      /* every app is its own program */
-}
-
-static void gate_register_launch_handler(void (*handler)(const char* title)) {
-	RUNTIME->launch_handler = handler;
 }

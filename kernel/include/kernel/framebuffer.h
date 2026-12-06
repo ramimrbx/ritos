@@ -39,7 +39,7 @@ void fb_fill_circle(int cx, int cy, int r, uint32_t argb);
 void fb_shadow_rounded_rect(int x, int y, int w, int h, int r,
                             int blur, uint32_t argb);
 
-/* ─── Instrument Sans text engine (antialiased, proportional) ────────── */
+/* ─── System text engine (antialiased, proportional, UTF-8) ──────────── */
 #define FB_FONT_SMALL      0   /* Regular 13px — captions, status     */
 #define FB_FONT_BODY       1   /* Regular 15px — default UI text      */
 #define FB_FONT_BODY_BOLD  2   /* SemiBold 15px — emphasis            */
@@ -71,6 +71,15 @@ void fb_clear_back(uint32_t argb);
  * frame is copied to the hidden VRAM page and flipped in atomically
  * (tear-free); otherwise only the dirty region is copied to the front. */
 void fb_flush(void);
+
+void fb_clear(uint32_t argb);
+void fb_draw_line(int x0, int y0, int x1, int y1, int thickness, uint32_t argb);
+
+/* Built-in wallpapers (tools/generate_wallpaper.py) */
+int  fb_wallpaper_count(void);
+int  fb_wallpaper_selected(void);
+void fb_select_wallpaper(int index);
+void fb_wallpaper_thumbnail(int index, uint32_t* dst, int width, int height);
 
 /* ── Drawing targets ──────────────────────────────────────────────────
  * Primitives normally draw into the screen's back buffer. A window

@@ -236,7 +236,7 @@ void kernel_main(uint32_t magic, void* mbi_ptr) {
         debug_log("drawing boot splash\n");
         fb_clear_back(0xFF0C0C0Cu);  /* near-black, Windows-style boot */
 
-        /* Centered logo + loading text, Instrument Sans */
+        /* Centered logo + loading dots */
         int sw = fb_get_width(), sh = fb_get_height();
         int tw = fb_text_width("RitOS", FB_FONT_H1);
         fb_draw_text("RitOS", (sw - tw) / 2, sh / 2 - 80, FB_FONT_H1, 0xFFFFFFFFu);

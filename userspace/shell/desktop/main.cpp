@@ -160,9 +160,8 @@ static void refresh_tasks() {
 
 /* Clear a window surface to transparent before painting it again */
 static void clear_window(int id) {
-    ritos_window_info info;
-    if (g_api->window_info(id, &info) && info.pixels)
-        memset(info.pixels, 0, (size_t)info.width * info.height * 4);
+    g_api->window_begin_paint(id, 0, 0);
+    g_api->fb_clear(0);
 }
 
 /* ── Painting ─────────────────────────────────────────────────────────── */

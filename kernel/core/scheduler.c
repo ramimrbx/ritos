@@ -20,6 +20,7 @@ typedef struct process {
 	int              threads;        /* threads not yet reaped */
 	char             program[64];    /* path of the .rbx it runs       */
 	int              paint_window;   /* drawing target (0 = none)      */
+	int              paint_control;  /* canvas control inside it        */
 	int              paint_origin_x, paint_origin_y;
 	volatile int     event_signal;   /* events waiting for the process */
 	struct process*  next;
@@ -189,8 +190,6 @@ int thread_create_kernel(const char* name, void (*entry)(void*), void* argument)
 /* Implemented by the program loader (rit/system.cpp): validates the .rbx
  * and copies it into the active address space. Returns the entry point. */
 extern uint32_t program_load_image(const char* path, int expected_type);
-/* Gate routine programs return into when their entry function returns */
-extern uint32_t syscall_exit_trampoline(void);
 
 int process_spawn(const char* path_argument, const void* api) {
 	/* The path may live in the calling program's memory, which is out of
@@ -233,16 +232,15 @@ int process_spawn(const char* path_argument, const void* api) {
 	uint32_t entry = 0;
 	/* Only the top of the stack is mapped now; the rest arrives page by
 	 * page as the program grows into it (process_grow_stack) */
-	int ok = vm_map_user(p->space, USER_STACK_TOP - USER_STACK_INITIAL, USER_STACK_INITIAL, 1) &&
-	         vm_map_user(p->space, USER_RUNTIME_PAGE, PAGE_SIZE, 1);
+	int ok = vm_map_user(p->space, USER_STACK_TOP - USER_STACK_INITIAL, USER_STACK_INITIAL, 1);
 	if (ok) entry = program_load_image(path, 2 /* RBX_TYPE_PROGRAM */);
 	uint32_t user_sp = USER_STACK_TOP;
 	if (entry) {
-		syscall_prepare_process_runtime();
-		/* cdecl call frame: entry(api), returning into the exit gate */
+		/* The program's own runtime (SDK crt0) sets everything up and
+		 * never returns; the frame only keeps the stack aligned */
 		user_sp -= 16;
 		uint32_t* frame = (uint32_t*)user_sp;
-		frame[0] = syscall_exit_trampoline();
+		frame[0] = 0;
 		frame[1] = (uint32_t)api;
 		frame[2] = 0;
 		frame[3] = 0;
@@ -542,9 +540,20 @@ void scheduler_signal_process(int pid) {
 	irq_restore(flag);
 }
 
+void process_set_paint_control(int control) {
+	process_t* p = g_current ? g_current->process : 0;
+	if (p) p->paint_control = control;
+}
+
+int process_get_paint_control(void) {
+	process_t* p = g_current ? g_current->process : 0;
+	return p ? p->paint_control : 0;
+}
+
 void process_set_paint_target(int window, int origin_x, int origin_y) {
 	process_t* p = g_current ? g_current->process : 0;
 	if (!p) return;
+	p->paint_control = 0;
 	p->paint_window = window;
 	p->paint_origin_x = origin_x;
 	p->paint_origin_y = origin_y;
@@ -591,4 +600,35 @@ int process_grow_stack(uint32_t address) {
 	process_t* p = g_current ? g_current->process : 0;
 	if (!p || address < USER_STACK_BOTTOM || address >= USER_STACK_TOP) return 0;
 	return vm_map_user(p->space, address & ~(PAGE_SIZE - 1), PAGE_SIZE, 1);
+}
+
+/* End another program (Task Manager, a window that stopped answering) */
+int process_terminate(int pid) {
+	if (g_current && g_current->process && g_current->process->pid == pid)
+		process_exit_current(1);
+	int flag = irq_save();
+	process_t* p = find_process(pid);
+	if (!p || !p->alive) { irq_restore(flag); return 0; }
+	debug_log("process ");
+	debug_log_decimal((uint32_t)pid);
+	debug_log(" (");
+	debug_log(p->name);
+	debug_log(") ended by the system\n");
+	end_process(p);
+	irq_restore(flag);
+	return 1;
+}
+
+int process_info_list(ritos_process_info_k* out, int max) {
+	int n = 0;
+	int flag = irq_save();
+	for (process_t* p = g_processes; p && n < max; p = p->next) {
+		if (!p->alive) continue;
+		out[n].pid = p->pid;
+		copy_name(out[n].name, p->name);
+		out[n].memory_kb = (p->heap_end - USER_HEAP_BASE) / 1024 + USER_STACK_INITIAL / 1024;
+		n++;
+	}
+	irq_restore(flag);
+	return n;
 }

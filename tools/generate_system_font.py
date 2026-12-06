@@ -1,76 +1,97 @@
 #!/usr/bin/env python3
-"""Bakes the Instrument Sans system font into an alpha-coverage atlas header.
+"""Bakes the system fonts into alpha-coverage atlases for the kernel.
 
-Each face is rasterized with FreeType (via Pillow) at build time into 8-bit
-antialiased coverage bitmaps, so the kernel renders smooth proportional text
-with a trivial per-pixel blend and no runtime TTF parsing.
+UI text uses Inter (Inter Display for large sizes), code and terminals use
+JetBrains Mono; both under the SIL Open Font License. Every face is
+rasterized here with FreeType using light hinting (crisp horizontal stems,
+undistorted shapes), and the coverage gets a mild gamma lift so text on
+light backgrounds looks as solid as it does on other systems. The kernel
+then only blends ready-made coverage, with no font parsing at run time.
 
-Digits are forced onto a shared (tabular) advance per face so clocks and
-counters don't wobble as the digits change.
+Digits share one (tabular) advance per face so clocks and counters don't
+wobble while they change.
+
+Needs: pip install freetype-py
 """
 import os, sys
 
-FONT_DIR = "assets/sources/fonts/Instrument_Sans/static"
-OUT_PATH = "assets/generated/instrument_font.h"
+OUT_PATH = "assets/generated/system_font.h"
+INTER = "assets/sources/fonts/Inter"
+MONO = "assets/sources/fonts/JetBrains_Mono"
 
-# (enum name, ttf file, pixel size)
+# (enum name, font file, pixel size). The order is the RITOS_FONT_* ids.
 FACES = [
-    ("IFONT_SMALL",     "InstrumentSans-Regular.ttf",  13),
-    ("IFONT_BODY",      "InstrumentSans-Regular.ttf",  15),
-    ("IFONT_BODY_BOLD", "InstrumentSans-SemiBold.ttf", 15),
-    ("IFONT_TITLE",     "InstrumentSans-Medium.ttf",   14),
-    ("IFONT_H2",        "InstrumentSans-SemiBold.ttf", 21),
-    ("IFONT_H1",        "InstrumentSans-SemiBold.ttf", 38),
+    ("IFONT_SMALL",     f"{INTER}/Inter-Regular.otf",          13),
+    ("IFONT_BODY",      f"{INTER}/Inter-Regular.otf",          15),
+    ("IFONT_BODY_BOLD", f"{INTER}/Inter-SemiBold.otf",         15),
+    ("IFONT_TITLE",     f"{INTER}/Inter-Medium.otf",           14),
+    ("IFONT_H2",        f"{INTER}/Inter-SemiBold.otf",         22),
+    ("IFONT_H1",        f"{INTER}/InterDisplay-SemiBold.otf",  40),
+    ("IFONT_MONO",      f"{MONO}/JetBrainsMono-Regular.ttf",   14),
+    ("IFONT_SUBTITLE",  f"{INTER}/Inter-SemiBold.otf",         18),
+    ("IFONT_DISPLAY",   f"{INTER}/InterDisplay-Regular.otf",   54),
+    ("IFONT_CAPTION",   f"{INTER}/Inter-Regular.otf",          12),
 ]
 
 FIRST, LAST = 32, 126
+GAMMA = 1.25      # >1 thickens anti-aliased edges slightly
 
 
 def main():
     try:
-        from PIL import Image, ImageDraw, ImageFont
+        import freetype
     except ImportError:
-        print("ERROR: Pillow is required (pip install Pillow)", file=sys.stderr)
+        print("ERROR: freetype-py is required (pip install freetype-py)", file=sys.stderr)
         sys.exit(1)
 
-    faces_out = []
-    for enum_name, ttf, px in FACES:
-        path = os.path.join(FONT_DIR, ttf)
-        font = ImageFont.truetype(path, px)
-        ascent, descent = font.getmetrics()
+    lift = bytes(min(255, round(255 * (v / 255) ** (1 / GAMMA))) for v in range(256))
+    load = freetype.FT_LOAD_RENDER | freetype.FT_LOAD_TARGET_LIGHT
 
-        # Tabular digits: widest digit advance wins
-        digit_adv = max(int(round(font.getlength(d))) for d in "0123456789")
+    faces_out = []
+    for enum_name, path, px in FACES:
+        face = freetype.Face(path)
+        face.set_pixel_sizes(0, px)
+        ascent = (face.size.ascender + 63) >> 6
+        descent = (-face.size.descender + 63) >> 6
+
+        def advance(ch):
+            face.load_char(ch, load)
+            return (face.glyph.advance.x + 32) >> 6
+
+        digit_adv = max(advance(d) for d in "0123456789")
 
         glyphs = []   # (advance, bx, by, w, h, offset)
         blob = bytearray()
         for code in range(FIRST, LAST + 1):
             ch = chr(code)
-            adv = digit_adv if ch.isdigit() else int(round(font.getlength(ch)))
-            l, t, r, b = font.getbbox(ch)
-            gw, gh = r - l, b - t
-            if gw <= 0 or gh <= 0:
-                glyphs.append((adv, 0, 0, 0, 0, 0))
+            face.load_char(ch, load)
+            g = face.glyph
+            adv = (g.advance.x + 32) >> 6
+            bm = g.bitmap
+            if bm.width == 0 or bm.rows == 0:
+                glyphs.append((digit_adv if ch.isdigit() else adv, 0, 0, 0, 0, 0))
                 continue
-            img = Image.new("L", (gw, gh), 0)
-            draw = ImageDraw.Draw(img)
-            draw.text((-l, -t), ch, font=font, fill=255)
-            # Center digits inside the shared tabular advance
-            bx = l
+            bx = g.bitmap_left
             if ch.isdigit():
-                bx = l + (digit_adv - int(round(font.getlength(ch)))) // 2
+                bx += (digit_adv - adv) // 2
+                adv = digit_adv
+            by = ascent - g.bitmap_top
             off = len(blob)
-            blob += img.tobytes()
-            glyphs.append((adv, bx, t, gw, gh, off))
-        faces_out.append((enum_name, px, ascent, descent, glyphs, bytes(blob)))
+            for row in range(bm.rows):
+                line = bm.buffer[row * bm.pitch: row * bm.pitch + bm.width]
+                blob += bytes(lift[v] for v in line)
+            glyphs.append((adv, bx, by, bm.width, bm.rows, off))
+        faces_out.append((enum_name, os.path.basename(path), px, ascent, descent,
+                          glyphs, bytes(blob)))
 
     os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
     with open(OUT_PATH, "w") as f:
-        f.write("/* Generated by tools/generate_system_font.py — do not edit. */\n")
-        f.write("#ifndef INSTRUMENT_FONT_H\n#define INSTRUMENT_FONT_H\n")
+        f.write("/* Generated by tools/generate_system_font.py - do not edit.\n"
+                " * Inter and JetBrains Mono, SIL Open Font License 1.1. */\n")
+        f.write("#ifndef SYSTEM_FONT_H\n#define SYSTEM_FONT_H\n")
         f.write("#include <stdint.h>\n\n")
         f.write("typedef struct {\n")
-        f.write("    int16_t  adv;     /* pen advance, px           */\n")
+        f.write("    int16_t  adv;     /* pen advance, px            */\n")
         f.write("    int16_t  bx, by;  /* bitmap offset from pen/top */\n")
         f.write("    uint16_t w, h;    /* bitmap size                */\n")
         f.write("    uint32_t off;     /* offset into face bitmap    */\n")
@@ -82,8 +103,8 @@ def main():
         f.write("} ifont_face_t;\n\n")
         f.write(f"#define IFONT_FIRST {FIRST}\n#define IFONT_LAST {LAST}\n\n")
 
-        for i, (name, px, asc, desc, glyphs, blob) in enumerate(FACES_iter(faces_out)):
-            f.write(f"/* face {i}: {name} ({px}px, ascent {asc}, descent {desc}) */\n")
+        for i, (name, file, px, asc, desc, glyphs, blob) in enumerate(faces_out):
+            f.write(f"/* face {i}: {file} {px}px, ascent {asc}, descent {desc} */\n")
             f.write(f"static const ifont_glyph_t g_if{i}_glyphs[{LAST-FIRST+1}] = {{\n")
             for g in glyphs:
                 f.write("    {%d,%d,%d,%d,%d,%du},\n" % g)
@@ -98,18 +119,13 @@ def main():
         names = ", ".join(n for n, _, _ in FACES)
         f.write("enum { %s, IFONT_COUNT };\n\n" % names)
         f.write("static const ifont_face_t g_ifonts[IFONT_COUNT] = {\n")
-        for i, (name, px, asc, desc, glyphs, blob) in enumerate(faces_out):
+        for i, (name, file, px, asc, desc, glyphs, blob) in enumerate(faces_out):
             f.write("    { g_if%d_glyphs, g_if%d_bitmap, %d, %d, %d, %d },\n"
                     % (i, i, px, asc, desc, asc + desc))
-        f.write("};\n\n#endif /* INSTRUMENT_FONT_H */\n")
+        f.write("};\n\n#endif /* SYSTEM_FONT_H */\n")
 
-    total = sum(len(b) for _, _, _, _, _, b in faces_out)
-    print(f"Generated {OUT_PATH} ({total} bytes of glyph coverage)")
-
-
-def FACES_iter(faces_out):
-    for name, px, asc, desc, glyphs, blob in faces_out:
-        yield (name, px, asc, desc, glyphs, blob)
+    total = sum(len(o[6]) for o in faces_out)
+    print(f"Generated {OUT_PATH} ({len(faces_out)} faces, {total // 1024} KiB of coverage)")
 
 
 if __name__ == "__main__":

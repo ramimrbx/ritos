@@ -2,7 +2,7 @@
 #include <kernel/palette.h>
 #include <kernel/string.h>
 #include <font_8x16.h>
-#include <instrument_font.h>
+#include <system_font.h>
 #include <bengali_font.h>
 
 extern void* kmalloc(size_t size);
@@ -199,7 +199,7 @@ void fb_blit_argb(const uint32_t* src, int x, int y, int w, int h) {
         if (dy < 0 || dy >= g_h) continue;
         for (int sx = 0; sx < w; sx++) {
             int dx = x + sx;
-            if (dx < 0 || dx >= g_w) continue;
+            if (dx < 0 || dx >= g_w || clipped_out(dx, dy)) continue;
             uint32_t p = src[sy * w + sx];
             uint8_t pa = (p >> 24) & 0xFF;
             if (pa == 0) continue;
@@ -247,7 +247,7 @@ void fb_blit_argb_scaled(const uint32_t* src, int sw, int sh,
         uint32_t fx = 0;
         for (int ox = 0; ox < dw; ox++, fx += sx_step) {
             int px = dx + ox;
-            if (px < 0 || px >= g_w) continue;
+            if (px < 0 || px >= g_w || clipped_out(px, py)) continue;
             uint32_t p = bilinear(src, sw, sh, fx, fy);
             uint8_t pa = (p >> 24) & 0xFF;
             if (pa == 0) continue;
@@ -277,6 +277,9 @@ void fb_fill_grad_v(int x, int y, int w, int h, uint32_t top, uint32_t bot) {
         uint8_t b = (uint8_t)(b1 + (b2-b1)*dy/hm);
         uint32_t c = 0xFF000000u | ((uint32_t)r<<16) | ((uint32_t)g<<8) | b;
         int x1 = x<0?0:x, x2 = x+w; if (x2>g_w) x2=g_w;
+        int y1c = py, y2c = py + 1;
+        clip_span(&x1, &y1c, &x2, &y2c);
+        if (y1c >= y2c) continue;
         uint32_t* row = g_back + py * g_w;
         for (int px = x1; px < x2; px++) row[px] = c;
     }
@@ -295,6 +298,9 @@ void fb_fill_grad_h(int x, int y, int w, int h, uint32_t left, uint32_t right) {
         uint8_t b = (uint8_t)(b1 + (b2-b1)*dx/wm);
         uint32_t c = 0xFF000000u | ((uint32_t)r<<16) | ((uint32_t)g<<8) | b;
         int y1 = y<0?0:y, y2 = y+h; if (y2>g_h) y2=g_h;
+        int x1c = px, x2c = px + 1;
+        clip_span(&x1c, &y1, &x2c, &y2);
+        if (x1c >= x2c) continue;
         for (int py = y1; py < y2; py++) g_back[py * g_w + px] = c;
     }
     mark(x, y, w, h);
@@ -421,6 +427,60 @@ void fb_fill_circle(int cx, int cy, int r, uint32_t argb) {
     mark(cx - r, cy - r, 2*r + 1, 2*r + 1);
 }
 
+/* Set every pixel of the target to an exact value, alpha included
+ * (window surfaces start transparent) */
+void fb_clear(uint32_t argb) {
+    if (!g_ready) return;
+    int x1 = 0, y1 = 0, x2 = g_w, y2 = g_h;
+    clip_span(&x1, &y1, &x2, &y2);
+    for (int y = y1; y < y2; y++) {
+        uint32_t* row = g_back + (size_t)y * g_w;
+        for (int x = x1; x < x2; x++) row[x] = argb;
+    }
+    mark(x1, y1, x2 - x1, y2 - y1);
+}
+
+/* Anti-aliased line of the given thickness with round ends: every pixel
+ * in reach gets coverage from its distance to the segment. Coordinates
+ * are worked in 1/8 px so every product fits in 32 bits (no libgcc). */
+void fb_draw_line(int x0, int y0, int x1, int y1, int thickness, uint32_t argb) {
+    if (!g_ready) return;
+    if (thickness < 1) thickness = 1;
+    if (thickness > 64) thickness = 64;
+    uint32_t a = (argb >> 24) ? (argb >> 24) : 255;
+    int half = thickness * 4;                    /* half width, 1/8 px  */
+    int pad = thickness / 2 + 2;
+    int minx = (x0 < x1 ? x0 : x1) - pad, maxx = (x0 > x1 ? x0 : x1) + pad;
+    int miny = (y0 < y1 ? y0 : y1) - pad, maxy = (y0 > y1 ? y0 : y1) + pad;
+    int ax = x0 * 8 + 4, ay = y0 * 8 + 4;
+    int dx = (x1 - x0) * 8, dy = (y1 - y0) * 8;
+    int len2 = dx * dx + dy * dy;
+    int len2s = len2 >> 8;                        /* for t in 0..256     */
+    for (int py = miny; py <= maxy; py++) {
+        if (py < 0 || py >= g_h) continue;
+        for (int px = minx; px <= maxx; px++) {
+            if (px < 0 || px >= g_w) continue;
+            int qx = px * 8 + 4 - ax, qy = py * 8 + 4 - ay;
+            int dot = qx * dx + qy * dy;
+            int ex, ey;
+            if (len2 == 0 || dot <= 0) { ex = qx; ey = qy; }
+            else if (dot >= len2) { ex = qx - dx; ey = qy - dy; }
+            else {
+                int t = len2s ? dot / len2s : 0;  /* 0..256 */
+                if (t > 256) t = 256;
+                ex = qx - (dx * t >> 8);
+                ey = qy - (dy * t >> 8);
+            }
+            int d = (int)isqrt32((uint32_t)(ex * ex + ey * ey));   /* 1/8 px */
+            int cov = (half + 4 - d) * 32;        /* to 0..256 scale     */
+            if (cov <= 0) continue;
+            if (cov > 256) cov = 256;
+            blend_cov(px, py, argb, a, cov);
+        }
+    }
+    mark(minx, miny, maxx - minx + 1, maxy - miny + 1);
+}
+
 void fb_shadow_rounded_rect(int x, int y, int w, int h, int r,
                             int blur, uint32_t argb) {
     if (!g_ready || w <= 0 || h <= 0 || blur <= 0) return;
@@ -467,13 +527,13 @@ void fb_shadow_rounded_rect(int x, int y, int w, int h, int r,
     mark(x - blur, y - blur, w + 2*blur, h + 2*blur);
 }
 
-/* ─── Instrument Sans text engine ────────────────────────────────────── */
+/* ─── System text engine (Inter, JetBrains Mono, Noto Sans Bengali) ───── */
 static const ifont_face_t* font_face(int font) {
     if (font < 0 || font >= IFONT_COUNT) font = IFONT_BODY;
     return &g_ifonts[font];
 }
 
-/* ── Unicode text: Latin (Instrument Sans) and Bengali (Noto Sans Bengali)
+/* ── Unicode text: Latin (Inter / JetBrains Mono) and Bengali (Noto Sans Bengali)
  *
  * Text is UTF-8. Bengali is shaped from tables baked at build time (see
  * tools/generate_bengali_font.py): the longest prepared sequence wins, a
@@ -512,10 +572,26 @@ static int utf8_decode(const char* s, uint32_t* out, int max) {
     return n;
 }
 
+/* Bengali face used with each RITOS_FONT_* id (see
+ * tools/generate_bengali_font.py for the list of Bengali faces) */
+static const uint8_t g_bengali_for_font[IFONT_COUNT] = {
+    0,  /* small     */
+    1,  /* body      */
+    2,  /* body bold */
+    3,  /* title     */
+    4,  /* h2        */
+    4,  /* h1        */
+    1,  /* mono      */
+    5,  /* subtitle  */
+    4,  /* display   */
+    6,  /* caption   */
+};
+
 static const bfont_face_t* bengali_face(int font) {
-    if (font < 0) font = 0;
-    if (font >= BFONT_FACE_COUNT) font = BFONT_FACE_COUNT - 1;   /* H1 -> H2 */
-    return &g_bfonts[font];
+    if (font < 0 || font >= IFONT_COUNT) font = IFONT_BODY;
+    int b = g_bengali_for_font[font];
+    if (b >= BFONT_FACE_COUNT) b = BFONT_FACE_COUNT - 1;
+    return &g_bfonts[b];
 }
 
 /* Longest prepared sequence at cps[0..n) */
@@ -608,8 +684,11 @@ static int text_layout(const char* s, int x, int y, int font, text_pen_t* t) {
             i++;
             continue;
         }
+        /* Bengali faces are smaller than the largest Latin ones: share
+         * the baseline */
+        int btop = top + (int)lf->ascent - (int)bf->ascent;
         const bfont_entry_t* e = bengali_match(bf, cps + i, n - i);
-        if (!e) { pen += put_latin(lf, '?', pen, top, t); i++; continue; }
+        if (!e) { pen += put_latin(lf, '?', pen, btop, t); i++; continue; }
         int used = e->len;
         uint32_t next = i + used < n ? cps[i + used] : 0;
         if (is_prebase_sign(next) || next == 0x09CB || next == 0x09CC) {
@@ -617,16 +696,16 @@ static int text_layout(const char* s, int x, int y, int font, text_pen_t* t) {
              * ো and ৌ wrap around it (ে ... া / ে ... ৗ) */
             uint32_t pre = (next == 0x09CB || next == 0x09CC) ? 0x09C7 : next;
             const bfont_entry_t* pe = bengali_single(bf, pre);
-            if (pe) pen += put_bengali(bf, pe, pen, top, t);
-            pen += put_bengali(bf, e, pen, top, t);
+            if (pe) pen += put_bengali(bf, pe, pen, btop, t);
+            pen += put_bengali(bf, e, pen, btop, t);
             uint32_t post = next == 0x09CB ? 0x09BE : next == 0x09CC ? 0x09D7 : 0;
             if (post) {
                 const bfont_entry_t* qe = bengali_single(bf, post);
-                if (qe) pen += put_bengali(bf, qe, pen, top, t);
+                if (qe) pen += put_bengali(bf, qe, pen, btop, t);
             }
             used++;
         } else {
-            pen += put_bengali(bf, e, pen, top, t);
+            pen += put_bengali(bf, e, pen, btop, t);
         }
         i += used;
     }
@@ -710,18 +789,44 @@ void fb_draw_string_scaled(const char* s, uint32_t fg, int x, int y, int scale) 
 }
 
 /* ─── Wallpaper ──────────────────────────────────────────────────────── */
-/* Blob emitted by tools/generate_wallpaper.py and linked into the kernel:
+/* Blobs emitted by tools/generate_wallpaper.py and linked into the kernel:
  * two little-endian uint32 (width, height) followed by w*h ARGB pixels.
  * width == 0 means no wallpaper was embedded. */
-extern const uint32_t g_wallpaper_blob[];
+extern const uint32_t  g_wallpaper_count;
+extern const uint32_t* const g_wallpaper_table[];
 
 static uint32_t* g_wp_cache   = 0;   /* wallpaper pre-scaled to screen size */
 static int       g_wp_cache_ok = 0;
+static int       g_wp_selected = 0;
+
+int fb_wallpaper_count(void) { return (int)g_wallpaper_count; }
+int fb_wallpaper_selected(void) { return g_wp_selected; }
+
+void fb_select_wallpaper(int index) {
+    if (index < 0 || index >= (int)g_wallpaper_count) index = 0;
+    if (index == g_wp_selected) return;
+    g_wp_selected = index;
+    g_wp_cache_ok = 0;                 /* rebuilt on the next draw */
+}
+
+/* Small preview of a wallpaper (for Settings): scaled into dst */
+void fb_wallpaper_thumbnail(int index, uint32_t* dst, int w, int h) {
+    if (index < 0 || index >= (int)g_wallpaper_count || w <= 0 || h <= 0) return;
+    const uint32_t* blob = g_wallpaper_table[index];
+    int ww = (int)blob[0], wh = (int)blob[1];
+    if (ww <= 0 || wh <= 0) return;
+    uint32_t sx = ((uint32_t)ww << 16) / (uint32_t)w;
+    uint32_t sy = ((uint32_t)wh << 16) / (uint32_t)h;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            dst[y * w + x] = bilinear(blob + 2, ww, wh, (uint32_t)x * sx, (uint32_t)y * sy) | 0xFF000000u;
+}
 
 int fb_draw_wallpaper(void) {
-    if (!g_ready) return 0;
-    int ww = (int)g_wallpaper_blob[0];
-    int wh = (int)g_wallpaper_blob[1];
+    if (!g_ready || g_wallpaper_count == 0) return 0;
+    const uint32_t* blob = g_wallpaper_table[g_wp_selected];
+    int ww = (int)blob[0];
+    int wh = (int)blob[1];
     if (ww <= 0 || wh <= 0) return 0;
 
     /* The cache always has the size of the screen, whatever the target */
@@ -729,9 +834,9 @@ int fb_draw_wallpaper(void) {
     int sh = g_target_active ? g_screen_h : g_h;
 
     if (!g_wp_cache_ok) {
-        g_wp_cache = (uint32_t*)kmalloc((size_t)sw * sh * 4);
+        if (!g_wp_cache) g_wp_cache = (uint32_t*)kmalloc((size_t)sw * sh * 4);
         if (!g_wp_cache) return 0;
-        const uint32_t* src = g_wallpaper_blob + 2;
+        const uint32_t* src = blob + 2;
         /* Cover-fit: scale up so both axes are filled, crop the overflow,
          * keeping the crop centred. 16.16 fixed point, bilinear sampling. */
         uint32_t sx_step, sy_step;

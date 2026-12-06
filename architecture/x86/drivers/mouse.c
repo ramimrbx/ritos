@@ -40,7 +40,7 @@ static uint8_t mouse_read(void) {
 
 #define QUEUE_SIZE 32
 
-typedef struct { int x, y; uint8_t buttons; } pointer_event_t;
+typedef struct { int x, y; uint8_t buttons; int8_t wheel; } pointer_event_t;
 
 static volatile pointer_event_t g_queue[QUEUE_SIZE];
 static volatile uint32_t g_head = 0, g_tail = 0;
@@ -51,11 +51,13 @@ static uint8_t g_mouse_buttons = 0;
 static int g_initialized = 0;
 
 static uint8_t mouse_cycle = 0;
-static int8_t mouse_bytes[3];
+static int8_t mouse_bytes[4];
+static int    g_packet_size = 3;          /* 4 with a scroll wheel */
 
-static void record_event(void) {
+static void record_event(int wheel) {
 	uint32_t newest = (g_head + QUEUE_SIZE - 1) % QUEUE_SIZE;
-	if (g_head != g_tail && g_queue[newest].buttons == g_mouse_buttons) {
+	if (!wheel && g_head != g_tail && g_queue[newest].buttons == g_mouse_buttons &&
+	    g_queue[newest].wheel == 0) {
 		g_queue[newest].x = g_mouse_pixel_x;          /* merge movement */
 		g_queue[newest].y = g_mouse_pixel_y;
 		return;
@@ -65,6 +67,7 @@ static void record_event(void) {
 	g_queue[g_head].x = g_mouse_pixel_x;
 	g_queue[g_head].y = g_mouse_pixel_y;
 	g_queue[g_head].buttons = g_mouse_buttons;
+	g_queue[g_head].wheel = (int8_t)wheel;
 	g_head = next;
 }
 
@@ -73,7 +76,7 @@ static void handle_byte(uint8_t data) {
 	if (mouse_cycle == 0 && (data & 8) == 0) return;
 
 	mouse_bytes[mouse_cycle++] = (int8_t)data;
-	if (mouse_cycle < 3) return;
+	if (mouse_cycle < g_packet_size) return;
 	mouse_cycle = 0;
 
 	uint8_t flags = (uint8_t)mouse_bytes[0];
@@ -96,7 +99,13 @@ static void handle_byte(uint8_t data) {
 	if (g_mouse_pixel_y < 0) g_mouse_pixel_y = 0;
 	if (g_mouse_pixel_y >= max_y) g_mouse_pixel_y = max_y - 1;
 
-	record_event();
+	/* IntelliMouse: 4th byte holds the wheel movement (4-bit signed) */
+	int wheel = 0;
+	if (g_packet_size == 4) {
+		wheel = mouse_bytes[3] & 0x0F;
+		if (wheel & 0x08) wheel -= 16;
+	}
+	record_event(wheel);
 }
 
 static void mouse_irq(void) {
@@ -138,7 +147,17 @@ void mouse_init(void) {
 	mouse_write(0xF6);
 	mouse_read(); // ACK
 
-	// 4. Enable data reporting
+	// 4. Ask for the scroll wheel: the IntelliMouse "knock" is setting the
+	//    sample rate to 200, 100, 80; the mouse then reports ID 3
+	static const uint8_t knock[3] = { 200, 100, 80 };
+	for (int i = 0; i < 3; i++) {
+		mouse_write(0xF3); mouse_read();
+		mouse_write(knock[i]); mouse_read();
+	}
+	mouse_write(0xF2); mouse_read();          /* get ID (ACK, then ID) */
+	if (mouse_read() == 3) g_packet_size = 4;
+
+	// 5. Enable data reporting
 	mouse_write(0xF4);
 	mouse_read(); // ACK
 
@@ -169,6 +188,7 @@ bool mouse_poll(MouseState* state) {
 		state->pixel_x = e.x;
 		state->pixel_y = e.y;
 		state->buttons = e.buttons;
+		state->wheel   = e.wheel;
 		got = true;
 	}
 	irq_restore(flag);

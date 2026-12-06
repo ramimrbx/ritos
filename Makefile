@@ -26,7 +26,7 @@ include architecture/$(ARCH)/architecture.mk
 # Include roots: architecture headers first so a port can provide/override
 # <kernel/...> headers (e.g. input_output.h), then portable kernel headers,
 # generated asset headers, then the userspace layers in dependency order.
-INC_C   = -Iarchitecture/$(ARCH)/include -Ikernel/include -Iassets/generated -Iuserspace/libraries/rit/include
+INC_C   = -Iarchitecture/$(ARCH)/include -Ikernel/include -Iassets/generated -Isdk/include -Iuserspace/libraries/rit/include
 INC_CXX = $(INC_C) -Iuserspace/interface/include -Iuserspace/libraries/rit/include -Iuserspace/libraries/graphical_interface/include
 
 CFLAGS = $(TARGET_CFLAGS) -ffreestanding -O2 -Wall -Wextra -fno-pie -fno-pic -fno-stack-protector $(INC_C) -nostdlib -MMD -MP
@@ -108,25 +108,38 @@ OBJ = $(ARCH_OBJS) \
       $(GEN)/embedded_apps.o \
       $(GEN)/wallpaper.o
 
+# The SDK runtime every program carries (sdk/runtime): start-up code that
+# builds the system call table, the program's heap and a small C library.
+SDK_LIBC    = $(BUILD)/sdk/runtime/libc.o
+SDK_START   = $(BUILD)/sdk/runtime/crt0.o $(BUILD)/sdk/runtime/runtime.o
+# Programs are entered through the runtime
+PROGRAM_LD  = $(LD) $(LDFLAGS_APP) -e ritos_entry
+
 # Objects shared by the apps
-APP_SHIM   = $(BUILD)/userspace/runtime/application_shim.o $(BUILD)/kernel/library/string.o
+APP_SHIM   = $(BUILD)/userspace/runtime/application_shim.o $(SDK_LIBC)
 # Turns an app module into a standalone program with its own window
 APP_HOST   = $(BUILD)/userspace/runtime/application_host.o \
              $(BUILD)/userspace/libraries/graphical_interface/source/context_menu.o
 GUI_WINDOW = $(BUILD)/userspace/libraries/graphical_interface/source/window.o
 GUI_APPS   = $(BUILD)/userspace/libraries/graphical_interface/source/application_windows.o $(GUI_WINDOW)
 
-all: assets/generated/font_8x16.h assets/generated/icons_32.h assets/generated/instrument_font.h assets/generated/bengali_font.h $(BIN) $(IMAGE)
+all: assets/generated/font_8x16.h assets/generated/icons_32.h assets/generated/system_font.h assets/generated/bengali_font.h assets/generated/ui_icons.h $(BIN) $(IMAGE)
 
 assets/generated/font_8x16.h:
 	python3 tools/generate_font.py
 
-# Instrument Sans system font, baked to AA coverage atlases at build time
-assets/generated/instrument_font.h: tools/generate_system_font.py
+# System fonts (Inter, JetBrains Mono) baked to AA coverage atlases. The
+# generated header is kept in the repository; it is rebuilt when missing
+# (needs: pip install freetype-py).
+assets/generated/system_font.h:
 	python3 tools/generate_system_font.py
 
 assets/generated/icons_32.h:
 	python3 tools/generate_icons.py
+
+# Icons the UI toolkit uses in lists (folders, files, ...), from SVG
+assets/generated/ui_icons.h: tools/generate_ui_icons.py $(wildcard assets/sources/ui_icons/*.svg)
+	python3 tools/generate_ui_icons.py
 
 # Bengali glyph tables, shaped at build time with HarfBuzz. The generated
 # header is kept in the repository; it is only rebuilt when missing
@@ -176,7 +189,7 @@ $(GEN)/embedded_apps.o: $(GEN)/embedded_apps.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-# ── Default wallpaper (embedded into the kernel as a raw ARGB blob) ───────
+# ── Wallpapers (vector art rendered to raw ARGB blobs in the kernel) ──────
 $(GEN)/wallpaper.s: tools/generate_wallpaper.py $(wildcard assets/sources/wallpapers/*)
 	python3 tools/generate_wallpaper.py
 
@@ -206,10 +219,14 @@ assets/generated/icons/%.argb:
 $(BUILD)/%.rbx: $(BUILD)/%.elf $(TOOLS)/elf_to_rbx
 	$(TOOLS)/elf_to_rbx --type=$(or $(RBX_TYPE),module) $(if $(RBX_ICON),--icon=$(RBX_ICON)) $< $@
 
+# Every standalone program also gets the runtime's start-up code
+PROGRAMS = desktop console_shell calculator text_editor file_manager calendar settings clock system_monitor terminal image_viewer
+$(foreach p,$(PROGRAMS),$(eval $(BUILD)/$(call app_dir,$(p))/$(p).elf: $(SDK_START)))
+
 # ── ELF link rules for shell components (userspace/shell/) ────────────────
 $(BUILD)/userspace/shell/desktop/desktop.elf: $(BUILD)/userspace/shell/desktop/main.o $(BUILD)/userspace/libraries/graphical_interface/source/context_menu.o $(GUI_WINDOW) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(desktop_ADDR) -e _start -o $@ $^
+	$(PROGRAM_LD) -Ttext $(desktop_ADDR) -o $@ $^
 
 $(BUILD)/userspace/shell/taskbar/taskbar.elf: $(BUILD)/userspace/shell/taskbar/main.o $(APP_SHIM)
 	@mkdir -p $(@D)
@@ -222,43 +239,43 @@ $(BUILD)/userspace/shell/start_menu/start_menu.elf: $(BUILD)/userspace/shell/sta
 # ── ELF link rules for applications (userspace/applications/) ─────────────
 $(BUILD)/userspace/applications/console_shell/console_shell.elf: $(BUILD)/userspace/applications/console_shell/main.o $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(console_shell_ADDR) -e _start -o $@ $^
+	$(PROGRAM_LD) -Ttext $(console_shell_ADDR) -o $@ $^
 
 $(BUILD)/userspace/applications/calculator/calculator.elf: $(BUILD)/userspace/applications/calculator/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(calculator_ADDR) -e _start -o $@ $^
+	$(PROGRAM_LD) -Ttext $(calculator_ADDR) -o $@ $^
 
 $(BUILD)/userspace/applications/text_editor/text_editor.elf: $(BUILD)/userspace/applications/text_editor/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(text_editor_ADDR) -e _start -o $@ $^
+	$(PROGRAM_LD) -Ttext $(text_editor_ADDR) -o $@ $^
 
 $(BUILD)/userspace/applications/file_manager/file_manager.elf: $(BUILD)/userspace/applications/file_manager/main.o $(APP_HOST) $(GUI_WINDOW) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(file_manager_ADDR) -e _start -o $@ $^
+	$(PROGRAM_LD) -Ttext $(file_manager_ADDR) -o $@ $^
 
 $(BUILD)/userspace/applications/calendar/calendar.elf: $(BUILD)/userspace/applications/calendar/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(calendar_ADDR) -e _start -o $@ $^
+	$(PROGRAM_LD) -Ttext $(calendar_ADDR) -o $@ $^
 
 $(BUILD)/userspace/applications/settings/settings.elf: $(BUILD)/userspace/applications/settings/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(settings_ADDR) -e _start -o $@ $^
+	$(PROGRAM_LD) -Ttext $(settings_ADDR) -o $@ $^
 
 $(BUILD)/userspace/applications/clock/clock.elf: $(BUILD)/userspace/applications/clock/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(clock_ADDR) -e _start -o $@ $^
+	$(PROGRAM_LD) -Ttext $(clock_ADDR) -o $@ $^
 
 $(BUILD)/userspace/applications/system_monitor/system_monitor.elf: $(BUILD)/userspace/applications/system_monitor/main.o $(APP_HOST) $(GUI_APPS) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(system_monitor_ADDR) -e _start -o $@ $^
+	$(PROGRAM_LD) -Ttext $(system_monitor_ADDR) -o $@ $^
 
 $(BUILD)/userspace/applications/terminal/terminal.elf: $(BUILD)/userspace/applications/terminal/main.o $(APP_HOST) $(GUI_WINDOW) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(terminal_ADDR) -e _start -o $@ $^
+	$(PROGRAM_LD) -Ttext $(terminal_ADDR) -o $@ $^
 
 $(BUILD)/userspace/applications/image_viewer/image_viewer.elf: $(BUILD)/userspace/applications/image_viewer/main.o $(APP_HOST) $(GUI_WINDOW) $(APP_SHIM)
 	@mkdir -p $(@D)
-	$(LD) $(LDFLAGS_APP) -Ttext $(image_viewer_ADDR) -e _start -o $@ $^
+	$(PROGRAM_LD) -Ttext $(image_viewer_ADDR) -o $@ $^
 
 clean:
 	rm -rf $(BUILD)

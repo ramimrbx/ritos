@@ -57,7 +57,7 @@ extern "C" {
 			debug_log("launch_gui: starting ");
 			debug_log(SHELL_PATH);
 			debug_log("\n");
-			int pid = process_spawn(SHELL_PATH, syscall_gate_table());
+			int pid = process_spawn(SHELL_PATH, 0);
 			if (pid < 0) {
 				kernel_panic("The desktop could not be started",
 				             "The shell program is missing or damaged.");

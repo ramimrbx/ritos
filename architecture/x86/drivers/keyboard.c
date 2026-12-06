@@ -35,12 +35,21 @@ static const char g_shifted[128] = {
 #define SC_RIGHT_SHIFT 0x36
 #define SC_CAPS_LOCK   0x3A
 #define SC_EXTENDED    0xE0
+#define SC_CONTROL     0x1D
+
+/* Key codes beyond plain characters (see RITOS_KEY_* in the SDK) */
+#define KEY_HOME       0x0E
+#define KEY_END        0x0F
+#define KEY_PAGE_UP    0x10
+#define KEY_PAGE_DOWN  0x11
+#define KEY_DELETE     0x7F
+#define KEY_CTRL_BASE  0x80        /* Ctrl+A = 0x81 ... Ctrl+Z = 0x9A */
 
 #define QUEUE_SIZE 64
 
 static volatile char     g_queue[QUEUE_SIZE];
 static volatile uint32_t g_head = 0, g_tail = 0;
-static int g_shift = 0, g_caps = 0, g_extended = 0;
+static int g_shift = 0, g_caps = 0, g_extended = 0, g_control = 0;
 static int g_installed = 0;
 
 static void queue_push(char c) {
@@ -61,8 +70,18 @@ static void handle_scancode(uint8_t sc) {
 		if (!extended) g_shift = !released;   /* E0 2A is a fake shift */
 		return;
 	}
+	if (code == SC_CONTROL) { g_control = !released; return; }
 	if (released) return;
 	if (code == SC_CAPS_LOCK) { g_caps = !g_caps; return; }
+
+	/* Navigation keys (also the keypad with Num Lock off) */
+	switch (code) {
+	case 0x47: queue_push((char)KEY_HOME); return;
+	case 0x4F: queue_push((char)KEY_END); return;
+	case 0x49: queue_push((char)KEY_PAGE_UP); return;
+	case 0x51: queue_push((char)KEY_PAGE_DOWN); return;
+	case 0x53: queue_push((char)KEY_DELETE); return;
+	}
 
 	char c = g_shift ? g_shifted[code] : g_normal[code];
 	if (g_caps && !extended) {
@@ -71,6 +90,10 @@ static void handle_scancode(uint8_t sc) {
 	}
 	if (extended && code == 0x35) c = '/';    /* keypad divide */
 	if (extended && code == 0x1C) c = '\n';   /* keypad enter  */
+	if (g_control) {
+		char l = g_normal[code];
+		if (l >= 'a' && l <= 'z') c = (char)(KEY_CTRL_BASE + (l - 'a' + 1));
+	}
 	if (c) queue_push(c);
 }
 

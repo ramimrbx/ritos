@@ -27,6 +27,7 @@ int  window_server_running(void);
 
 /* (program) */
 int  window_create(const ritos_window_spec* spec);
+void window_broadcast_settings(void);
 void window_destroy(int id);
 int  window_info(int id, ritos_window_info* out);
 int  window_begin_paint(int id, int origin_x, int origin_y);

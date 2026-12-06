@@ -14,22 +14,26 @@ the kernel gets ready-made pictures for
 At run time the kernel looks for the longest prepared sequence and puts
 anything left over together from single glyphs (fb_draw_text).
 
-Needs: pip install uharfbuzz freetype-py Pillow
+Needs: pip install uharfbuzz freetype-py
 Font: Noto Sans Bengali (SIL Open Font License), assets/sources/fonts.
 """
 import os, sys
 
 FONT_DIR = "assets/sources/fonts/Noto_Sans_Bengali"
-LATIN_DIR = "assets/sources/fonts/Instrument_Sans/static"
+LATIN_DIR = "assets/sources/fonts/Inter"
 OUT_PATH = "assets/generated/bengali_font.h"
 
-# Same faces as tools/generate_system_font.py (H1 reuses H2: see the kernel)
+# Bengali faces, each paired with the Latin face whose baseline it follows.
+# The kernel maps every RITOS_FONT_* id onto one of these (see
+# bengali_face() in kernel/drivers/framebuffer.c).
 FACES = [
-    ("NotoSansBengali-Regular.ttf", 13, "InstrumentSans-Regular.ttf"),
-    ("NotoSansBengali-Regular.ttf", 15, "InstrumentSans-Regular.ttf"),
-    ("NotoSansBengali-Bold.ttf",    15, "InstrumentSans-SemiBold.ttf"),
-    ("NotoSansBengali-Regular.ttf", 14, "InstrumentSans-Medium.ttf"),
-    ("NotoSansBengali-Bold.ttf",    21, "InstrumentSans-SemiBold.ttf"),
+    ("NotoSansBengali-Regular.ttf", 13, "Inter-Regular.otf"),    # small
+    ("NotoSansBengali-Regular.ttf", 15, "Inter-Regular.otf"),    # body
+    ("NotoSansBengali-Bold.ttf",    15, "Inter-SemiBold.otf"),   # body bold
+    ("NotoSansBengali-Regular.ttf", 14, "Inter-Medium.otf"),     # title
+    ("NotoSansBengali-Bold.ttf",    22, "Inter-SemiBold.otf"),   # h2
+    ("NotoSansBengali-Bold.ttf",    18, "Inter-SemiBold.otf"),   # subtitle
+    ("NotoSansBengali-Regular.ttf", 12, "Inter-Regular.otf"),    # caption
 ]
 
 HASANTA = "্"
@@ -81,17 +85,18 @@ def main():
     try:
         import uharfbuzz as hb
         import freetype
-        from PIL import ImageFont
     except ImportError:
-        print("ERROR: needs uharfbuzz, freetype-py and Pillow "
-              "(pip install uharfbuzz freetype-py Pillow)", file=sys.stderr)
+        print("ERROR: needs uharfbuzz and freetype-py "
+              "(pip install uharfbuzz freetype-py)", file=sys.stderr)
         sys.exit(1)
 
     seqs = sequences()
     faces = []
     for ttf, px, latin in FACES:
         path = os.path.join(FONT_DIR, ttf)
-        ascent, _ = ImageFont.truetype(os.path.join(LATIN_DIR, latin), px).getmetrics()
+        latin_face = freetype.Face(os.path.join(LATIN_DIR, latin))
+        latin_face.set_pixel_sizes(0, px)
+        ascent = (latin_face.size.ascender + 63) >> 6
 
         blob = hb.Blob.from_file_path(path)
         hb_face = hb.Face(blob)
@@ -159,7 +164,7 @@ def main():
             bitmap += pix
         # Sorted by first code point, longest sequence first, for lookup
         entries.sort(key=lambda e: (e[0][0], -len(e[0]), e[0]))
-        faces.append((px, entries, bytes(bitmap)))
+        faces.append((px, ascent, entries, bytes(bitmap)))
 
     os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
     with open(OUT_PATH, "w") as f:
@@ -176,8 +181,9 @@ def main():
         f.write("    uint32_t off;                     /* into face bitmap     */\n")
         f.write("} bfont_entry_t;\n\n")
         f.write("typedef struct {\n    const bfont_entry_t* entries;\n    uint16_t count;\n"
-                "    const uint8_t* bitmap;\n} bfont_face_t;\n\n")
-        for i, (px, entries, bitmap) in enumerate(faces):
+                "    const uint8_t* bitmap;\n    uint8_t ascent;   /* baseline below the line top */\n"
+                "} bfont_face_t;\n\n")
+        for i, (px, ascent, entries, bitmap) in enumerate(faces):
             f.write(f"/* face {i}: {px}px, {len(entries)} sequences */\n")
             f.write(f"static const bfont_entry_t g_bf{i}_entries[{len(entries)}] = {{\n")
             for cps, adv, bx, by, w, h, off in entries:
@@ -192,10 +198,10 @@ def main():
             f.write("};\n\n")
         f.write(f"#define BFONT_FACE_COUNT {len(faces)}\n")
         f.write("static const bfont_face_t g_bfonts[BFONT_FACE_COUNT] = {\n")
-        for i, (_, entries, _) in enumerate(faces):
-            f.write(f"    {{ g_bf{i}_entries, {len(entries)}, g_bf{i}_bitmap }},\n")
+        for i, (_, ascent, entries, _) in enumerate(faces):
+            f.write(f"    {{ g_bf{i}_entries, {len(entries)}, g_bf{i}_bitmap, {ascent} }},\n")
         f.write("};\n\n#endif\n")
-    total = sum(len(b) for _, _, b in faces)
+    total = sum(len(b) for _, _, _, b in faces)
     print(f"Generated {OUT_PATH}: {len(faces)} faces, {total // 1024} KiB of glyphs")
 
 

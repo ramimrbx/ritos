@@ -1,4 +1,5 @@
 #include <kernel/window_server.h>
+#include <kernel/ui_toolkit.h>
 #include <kernel/scheduler.h>
 #include <kernel/interrupts.h>
 #include <kernel/framebuffer.h>
@@ -169,11 +170,12 @@ static void push_event(window_t* w, uint32_t type, int x, int y,
                        uint32_t buttons, uint32_t key) {
 	if (!w) return;
 	/* Pointer movement merges into a waiting movement event */
-	if (type == RITOS_EVENT_MOUSE_MOVE || type == RITOS_EVENT_WINDOWS_CHANGED) {
+	if (type == RITOS_EVENT_MOUSE_MOVE || type == RITOS_EVENT_WINDOWS_CHANGED ||
+	    type == UI_EVENT_POINTER_MOVE) {
 		if (w->queue_head != w->queue_tail) {
 			int last = (w->queue_head + EVENT_QUEUE - 1) % EVENT_QUEUE;
 			ritos_event* e = &w->queue[last];
-			if (e->type == type) {
+			if (e->type == type && e->key == key) {
 				e->x = x; e->y = y; e->buttons = buttons;
 				e->time_ms = timer_milliseconds();
 				return;
@@ -233,12 +235,14 @@ static void set_focus(window_t* w) {
 	window_t* old = by_id(g_focus);
 	if (old) {
 		old->flags &= ~RITOS_WINDOW_FOCUSED;
+		if (old->flags & RITOS_WINDOW_UI) ui_focus_changed(old->id, 0);
 		push_event(old, RITOS_EVENT_BLUR, 0, 0, 0, 0);
 		damage_window(old);         /* shadow strength changes */
 	}
 	g_focus = id;
 	if (w) {
 		w->flags |= RITOS_WINDOW_FOCUSED;
+		if (w->flags & RITOS_WINDOW_UI) ui_focus_changed(w->id, 1);
 		push_event(w, RITOS_EVENT_FOCUS, 0, 0, 0, 0);
 		damage_window(w);
 	}
@@ -277,30 +281,14 @@ static window_t* hit_test(int x, int y) {
 
 /* ── Surfaces ─────────────────────────────────────────────────────────── */
 
-static uint32_t surface_address(const window_t* w) {
-	return USER_SURFACE_BASE + w->slot * USER_SURFACE_SLOT;
-}
-
-static int free_slot(int pid) {
-	for (uint32_t s = 0; s < USER_SURFACE_SLOTS; s++) {
-		int taken = 0;
-		for (int i = 0; i < MAX_WINDOWS; i++)
-			if (g_windows[i].used && g_windows[i].pid == pid && g_windows[i].slot == s)
-				taken = 1;
-		if (!taken) return (int)s;
-	}
-	return -1;
-}
-
-/* Give a window a surface of the given size and map it into its owner.
- * Whatever the old surface showed is kept in the top-left corner, so a
- * resized window never flashes empty before its program repaints. */
+/* Give a window a surface of the given size. Surfaces belong to the kernel:
+ * programs never see them, they only send drawing requests. Whatever the
+ * old surface showed is kept in the top-left corner, so a resized window
+ * never flashes empty before it is painted again. */
 static int surface_allocate(window_t* w, int width, int height) {
 	uint32_t bytes  = (uint32_t)width * (uint32_t)height * 4u;
 	uint32_t frames = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
-	if (bytes > USER_SURFACE_SLOT) return 0;
-	address_space_t* space = process_address_space(w->pid);
-	if (!space) return 0;
+	if (bytes > 0x01000000u) return 0;          /* 16 MiB: 2048x2048 */
 	uint32_t phys = pmm_alloc_contiguous(frames);
 	if (!phys) return 0;
 	uint32_t* fresh = (uint32_t*)phys;
@@ -310,17 +298,8 @@ static int surface_allocate(window_t* w, int width, int height) {
 		int ch = w->h < height ? w->h : height;
 		for (int y = 0; y < ch; y++)
 			memcpy(fresh + (size_t)y * width, w->pixels + (size_t)y * w->w, (size_t)cw * 4);
+		pmm_free_contiguous((uint32_t)w->pixels, w->frames);
 	}
-
-	if (w->pixels) vm_unmap_shared(space, surface_address(w), w->frames * PAGE_SIZE);
-	if (!vm_map_shared(space, surface_address(w), phys, frames * PAGE_SIZE)) {
-		vm_unmap_shared(space, surface_address(w), frames * PAGE_SIZE);
-		pmm_free_contiguous(phys, frames);
-		if (w->pixels) vm_map_shared(space, surface_address(w), (uint32_t)w->pixels,
-		                             w->frames * PAGE_SIZE);
-		return 0;
-	}
-	if (w->pixels) pmm_free_contiguous((uint32_t)w->pixels, w->frames);
 	w->pixels = fresh;
 	w->frames = frames;
 	w->w = width;
@@ -338,10 +317,10 @@ static void forget(window_t* w) {
  * A window on screen fades out first: it becomes a ghost that keeps its
  * pixels (owned by the kernel) until the animation ends. */
 static void release(window_t* w, int unmap) {
+	(void)unmap;
 	damage_window(w);
-	if (w->pixels && unmap)
-		vm_unmap_shared(vm_active_space(), surface_address(w), w->frames * PAGE_SIZE);
 	int id = w->id;
+	if (w->flags & RITOS_WINDOW_UI) ui_window_gone(id);
 	if (g_capture == id) g_capture = 0;
 	if (g_hover == id)   g_hover = 0;
 	if (g_drag == id)    g_drag = 0;
@@ -501,9 +480,12 @@ static void update_resize(int x, int y) {
 	if (g_resize_edges & EDGE_RIGHT) nw = g_resize_w0 + dx;
 	if (g_resize_edges & EDGE_LEFT)  nw = g_resize_w0 - dx;
 	if (g_resize_edges & EDGE_BOTTOM) nh = g_resize_h0 + dy;
-	/* Apps are laid out in 8x16 character cells */
-	nw = (nw + 4) / 8 * 8;
-	nh = (nh + 8) / 16 * 16;
+	/* Older apps are laid out in 8x16 character cells */
+	window_t* rw = by_id(g_resize);
+	if (!rw || !(rw->flags & RITOS_WINDOW_DECORATED)) {
+		nw = (nw + 4) / 8 * 8;
+		nh = (nh + 8) / 16 * 16;
+	}
 	if (nw < MIN_WIDTH) nw = MIN_WIDTH;
 	if (nh < MIN_HEIGHT) nh = MIN_HEIGHT;
 	if (nw > screen_w()) nw = screen_w() / 8 * 8;
@@ -524,7 +506,8 @@ static void finish_resize(void) {
 	damage_window(w);
 	if (!surface_allocate(w, g_preview_w, g_preview_h)) return;
 	w->x = g_preview_x;
-	push_event(w, RITOS_EVENT_RESIZE, w->w, w->h, 0, 0);
+	if (w->flags & RITOS_WINDOW_UI) ui_resized(w->id);
+	else push_event(w, RITOS_EVENT_RESIZE, w->w, w->h, 0, 0);
 	damage_window(w);
 }
 
@@ -712,7 +695,8 @@ static void pointer_event(int x, int y, uint8_t buttons) {
 	int hover_id = hit ? hit->id : 0;
 	if (!g_capture && hover_id != g_hover) {
 		window_t* left = by_id(g_hover);
-		if (left) push_event(left, RITOS_EVENT_MOUSE_LEAVE, 0, 0, buttons, 0);
+		if (left && (left->flags & RITOS_WINDOW_UI)) ui_leave(left->id);
+		else if (left) push_event(left, RITOS_EVENT_MOUSE_LEAVE, 0, 0, buttons, 0);
 		g_hover = hover_id;
 	}
 
@@ -721,8 +705,10 @@ static void pointer_event(int x, int y, uint8_t buttons) {
 		for (int i = 0; i < MAX_WINDOWS; i++) {
 			window_t* p = &g_windows[i];
 			if (p->used && p->layer == RITOS_LAYER_POPUP && shown(p) && p != hit &&
-			    !(p->flags & RITOS_WINDOW_NO_INPUT))
-				push_event(p, RITOS_EVENT_DISMISS, 0, 0, 0, 0);
+			    !(p->flags & RITOS_WINDOW_NO_INPUT)) {
+				if (p->flags & RITOS_WINDOW_UI) ui_dismiss(p->id);
+				else push_event(p, RITOS_EVENT_DISMISS, 0, 0, 0, 0);
+			}
 		}
 		if (hit) {
 			if (hit->layer == RITOS_LAYER_NORMAL) {
@@ -739,7 +725,11 @@ static void pointer_event(int x, int y, uint8_t buttons) {
 	}
 
 	window_t* target = g_capture ? by_id(g_capture) : hit;
-	if (target) {
+	if (target && (target->flags & RITOS_WINDOW_UI)) {
+		/* Toolkit windows: the kernel handles the controls itself */
+		ui_pointer(target->id, x - target->x, y - target->y, buttons, pressed,
+		           released, moved);
+	} else if (target) {
 		int cx = x - target->x, cy = y - target->y;
 		if (pressed)  push_event(target, RITOS_EVENT_MOUSE_DOWN, cx, cy, buttons, pressed);
 		if (moved && !pressed && !released)
@@ -752,10 +742,21 @@ static void pointer_event(int x, int y, uint8_t buttons) {
 		/* Released outside the window that had the pointer captured */
 		if (was && was != (hit ? hit->id : 0)) {
 			window_t* w = by_id(was);
-			if (w) push_event(w, RITOS_EVENT_MOUSE_LEAVE, 0, 0, 0, 0);
+			if (w && (w->flags & RITOS_WINDOW_UI)) ui_leave(w->id);
+			else if (w) push_event(w, RITOS_EVENT_MOUSE_LEAVE, 0, 0, 0, 0);
 			g_hover = hit ? hit->id : 0;
 		}
 	}
+}
+
+static void wheel_event(int delta) {
+	window_t* w = hit_test(g_pointer_x, g_pointer_y);
+	if (!w) return;
+	if (w->flags & RITOS_WINDOW_UI)
+		ui_wheel(w->id, g_pointer_x - w->x, g_pointer_y - w->y, delta);
+	else
+		push_event(w, RITOS_EVENT_MOUSE_WHEEL, g_pointer_x - w->x, g_pointer_y - w->y,
+		           g_buttons, (uint32_t)delta);
 }
 
 static window_t* top_popup(void) {
@@ -780,14 +781,17 @@ static void cycle_focus(void) {
 }
 
 static void key_event(char c) {
+	uint32_t key = (uint8_t)c;
 	window_t* popup = top_popup();
 	if (popup) {
-		push_event(popup, RITOS_EVENT_KEY, 0, 0, 0, (uint8_t)c);
+		if (popup->flags & RITOS_WINDOW_UI) ui_key(popup->id, key);
+		else push_event(popup, RITOS_EVENT_KEY, 0, 0, 0, key);
 		return;
 	}
-	if (c == '\t') { cycle_focus(); return; }
 	window_t* w = by_id(g_focus);
-	if (w) push_event(w, RITOS_EVENT_KEY, 0, 0, 0, (uint8_t)c);
+	if (w && (w->flags & RITOS_WINDOW_UI)) { ui_key(w->id, key); return; }
+	if (c == '\t') { cycle_focus(); return; }
+	if (w) push_event(w, RITOS_EVENT_KEY, 0, 0, 0, key);
 }
 
 /* ── Compositor thread ────────────────────────────────────────────────── */
@@ -801,13 +805,19 @@ static void compositor_thread(void* unused) {
 
 	for (;;) {
 		/* About 60 frames a second while something animates */
-		scheduler_wait_input(animations_running() ? 15 : 250);
+		uint32_t wait = animations_running() ? 15 : ui_next_tick_ms(250);
+		scheduler_wait_input(wait);
 
 		char c;
 		while (keyboard_poll(&c)) key_event(c);
 		MouseState m;
-		while (mouse_poll(&m)) pointer_event(m.pixel_x, m.pixel_y, m.buttons);
+		while (mouse_poll(&m)) {
+			pointer_event(m.pixel_x, m.pixel_y, m.buttons);
+			if (m.wheel) wheel_event(m.wheel);
+		}
 
+		ui_tick();
+		ui_render_pending();
 		step_animations();
 		compose();
 		fb_set_cursor_pos(g_pointer_x - g_hot_x, g_pointer_y - g_hot_y);
@@ -828,7 +838,10 @@ int window_server_running(void) { return g_running; }
 /* ── Program interface ────────────────────────────────────────────────── */
 
 int window_create(const ritos_window_spec* spec) {
-	int pid = scheduler_current_pid();
+	return ws_create(scheduler_current_pid(), spec, 0);
+}
+
+int ws_create(int pid, const ritos_window_spec* spec, uint32_t internal_flags) {
 	if (!g_running || !pid || !spec) return -1;
 	ritos_window_spec s = *spec;
 	if (s.layer < RITOS_LAYER_BACKGROUND || s.layer > RITOS_LAYER_POPUP) return -1;
@@ -836,15 +849,14 @@ int window_create(const ritos_window_spec* spec) {
 
 	window_t* w = 0;
 	for (int i = 0; i < MAX_WINDOWS; i++) if (!g_windows[i].used) { w = &g_windows[i]; break; }
-	int slot = free_slot(pid);
-	if (!w || slot < 0) return -1;
+	if (!w) return -1;
 
 	memset(w, 0, sizeof(*w));
 	w->pid   = pid;
-	w->slot  = (uint32_t)slot;
 	w->layer = s.layer;
 	w->flags = s.flags & (RITOS_WINDOW_VISIBLE | RITOS_WINDOW_SHADOW | RITOS_WINDOW_OPAQUE |
 	                      RITOS_WINDOW_RESIZABLE | RITOS_WINDOW_NO_INPUT);
+	w->flags |= internal_flags;
 	w->x = s.x; w->y = s.y;
 	copy_text(w->title, s.title, sizeof(w->title));
 	if (!surface_allocate(w, s.width, s.height)) {
@@ -874,14 +886,16 @@ int window_info(int id, ritos_window_info* out) {
 	out->x = w->x; out->y = w->y;
 	out->width = w->w; out->height = w->h;
 	out->flags = w->flags;
-	out->pixels = (w->pid == scheduler_current_pid())
-	            ? (uint32_t*)surface_address(w) : 0;
+	out->pixels = 0;            /* surfaces are kernel memory */
 	return 1;
 }
 
 int window_begin_paint(int id, int origin_x, int origin_y) {
 	if (id == 0) { process_set_paint_target(0, 0, 0); return 1; }
-	if (!owned(id)) return 0;
+	window_t* w = owned(id);
+	/* Toolkit windows are painted by the system; programs draw into
+	 * their canvas controls instead */
+	if (!w || (w->flags & RITOS_WINDOW_UI)) return 0;
 	process_set_paint_target(id, origin_x, origin_y);
 	return 1;
 }
@@ -890,6 +904,11 @@ int window_paint_target(uint32_t** pixels, int* width, int* height,
                         int* origin_x, int* origin_y) {
 	int ox = 0, oy = 0;
 	int id = process_get_paint_target(&ox, &oy);
+	int canvas = process_get_paint_control();
+	if (canvas) {
+		*origin_x = *origin_y = 0;
+		return ui_canvas_target(id, canvas, pixels, width, height);
+	}
 	window_t* w = owned(id);
 	if (!w || !w->pixels) return 0;
 	*pixels = w->pixels;
@@ -911,17 +930,23 @@ void window_present(int id, int x, int y, int w_, int h_) {
 
 static int maximize(window_t* w) {
 	if (w->flags & RITOS_WINDOW_MAXIMIZED) return 1;
-	/* Same rule as ritos::Window::set_maximized: whole cells, rounded up */
+	/* Same rule as ritos::Window::set_maximized: whole cells, rounded up;
+	 * toolkit windows simply take the work area */
 	int nw = ((screen_w() + 7) / 8) * 8;
 	int nh = ((screen_h() - TASKBAR_PX + 15) / 16) * 16;
 	if (nw > screen_w()) nw -= 8;          /* surfaces never exceed the screen */
+	if (w->flags & RITOS_WINDOW_DECORATED) {
+		nw = screen_w();
+		nh = screen_h() - TASKBAR_PX;
+	}
 	damage_window(w);
 	int ox = w->x, oy = w->y, ow = w->w, oh = w->h;
 	if (!surface_allocate(w, nw, nh)) return 0;
 	w->restore_x = ox; w->restore_y = oy; w->restore_w = ow; w->restore_h = oh;
 	w->x = 0; w->y = 0;
 	w->flags |= RITOS_WINDOW_MAXIMIZED;
-	push_event(w, RITOS_EVENT_RESIZE, nw, nh, 0, 1);
+	if (w->flags & RITOS_WINDOW_UI) ui_resized(w->id);
+	else push_event(w, RITOS_EVENT_RESIZE, nw, nh, 0, 1);
 	damage_window(w);
 	return 1;
 }
@@ -932,7 +957,8 @@ static int restore(window_t* w) {
 	if (!surface_allocate(w, w->restore_w, w->restore_h)) return 0;
 	w->x = w->restore_x; w->y = w->restore_y;
 	w->flags &= ~RITOS_WINDOW_MAXIMIZED;
-	push_event(w, RITOS_EVENT_RESIZE, w->w, w->h, 0, 0);
+	if (w->flags & RITOS_WINDOW_UI) ui_resized(w->id);
+	else push_event(w, RITOS_EVENT_RESIZE, w->w, w->h, 0, 0);
 	damage_window(w);
 	return 1;
 }
@@ -1083,4 +1109,115 @@ void window_server_process_exited(int pid) {
 		}
 	}
 	if (changed) notify_panels();
+}
+
+/* ── For the UI toolkit (kernel only) ─────────────────────────────────── */
+
+int ws_surface(int id, uint32_t** pixels, int* width, int* height) {
+	window_t* w = by_id(id);
+	if (!w || !w->pixels) return 0;
+	*pixels = w->pixels; *width = w->w; *height = w->h;
+	return 1;
+}
+
+void ws_present(int id, int x, int y, int w_, int h_) {
+	window_t* w = by_id(id);
+	if (!w) return;
+	if (w_ <= 0 || h_ <= 0) { x = 0; y = 0; w_ = w->w; h_ = w->h; }
+	if (shown(w)) damage(w->x + x, w->y + y, w_, h_);
+}
+
+void ws_push(int id, uint32_t type, int x, int y, uint32_t buttons, uint32_t key) {
+	push_event(by_id(id), type, x, y, buttons, key);
+}
+
+int ws_window_pid(int id) {
+	window_t* w = by_id(id);
+	return w ? w->pid : 0;
+}
+
+uint32_t ws_window_flags(int id) {
+	window_t* w = by_id(id);
+	return w ? w->flags : 0;
+}
+
+void ws_window_rect(int id, int* x, int* y, int* w_, int* h_) {
+	window_t* w = by_id(id);
+	if (!w) { *x = *y = *w_ = *h_ = 0; return; }
+	*x = w->x; *y = w->y; *w_ = w->w; *h_ = w->h;
+}
+
+void ws_begin_move(int id) {
+	window_t* w = by_id(id);
+	if (!w || (w->flags & RITOS_WINDOW_MAXIMIZED) || !(g_buttons & 1)) return;
+	g_drag = w->id;
+	g_drag_dx = g_pointer_x - w->x;
+	g_drag_dy = g_pointer_y - w->y;
+	g_capture = 0;
+}
+
+void ws_action(int id, int action) {
+	window_t* w = by_id(id);
+	if (!w) return;
+	switch (action) {
+	case RITOS_WINDOW_MINIMIZE:
+		if (shown(w)) start_animation(w, ANIM_MINIMIZE);
+		w->flags |= RITOS_WINDOW_MINIMIZED;
+		damage_window(w);
+		if (g_focus == w->id) refocus();
+		notify_panels();
+		break;
+	case RITOS_WINDOW_MAXIMIZE: maximize(w); notify_panels(); break;
+	case RITOS_WINDOW_RESTORE:  restore(w);  notify_panels(); break;
+	case RITOS_WINDOW_ACTIVATE: activate(w); break;
+	case RITOS_WINDOW_SHOW:
+		if (!shown(w)) start_animation(w, ANIM_OPEN);
+		w->flags |= RITOS_WINDOW_VISIBLE;
+		stack_raise(w);
+		if (w->layer == RITOS_LAYER_NORMAL) set_focus(w);
+		damage_window(w);
+		notify_panels();
+		break;
+	case RITOS_WINDOW_HIDE:
+		if (shown(w)) start_animation(w, ANIM_HIDE);
+		w->flags &= ~RITOS_WINDOW_VISIBLE;
+		damage_window(w);
+		if (g_focus == w->id) refocus();
+		notify_panels();
+		break;
+	}
+}
+
+void ws_destroy(int id) {
+	window_t* w = by_id(id);
+	if (!w) return;
+	release(w, 0);
+	notify_panels();
+}
+
+void ws_move(int id, int x, int y) {
+	window_t* w = by_id(id);
+	if (!w) return;
+	damage_window(w);
+	w->x = x; w->y = y;
+	damage_window(w);
+}
+
+void ws_pointer(int* x, int* y, uint8_t* buttons) {
+	*x = g_pointer_x; *y = g_pointer_y;
+	if (buttons) *buttons = g_buttons;
+}
+
+int ws_focused_window(void) { return g_focus; }
+
+/* Kill a program that stopped answering (second click on its close button) */
+void ws_title_changed(int id) { (void)id; notify_panels(); }
+
+/* Tell the desktop and the panels that a system setting changed */
+void window_broadcast_settings(void) {
+	for (int i = 0; i < MAX_WINDOWS; i++) {
+		window_t* w = &g_windows[i];
+		if (w->used && (w->layer == RITOS_LAYER_PANEL || w->layer == RITOS_LAYER_BACKGROUND))
+			push_event(w, RITOS_EVENT_SETTINGS_CHANGED, 0, 0, 0, 0);
+	}
 }

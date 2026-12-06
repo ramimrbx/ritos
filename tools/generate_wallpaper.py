@@ -1,75 +1,95 @@
 #!/usr/bin/env python3
-"""Packs the default wallpaper for embedding into the kernel image.
+"""Packs the wallpapers for embedding into the kernel image.
 
-Reads the first image in assets/sources/wallpapers/, cover-crops it to
-TARGET size and writes:
-  build/generated/wallpaper.argb - uint32 width, uint32 height, then
-                                   width*height little-endian ARGB pixels
-  build/generated/wallpaper.s    - .incbin stub exporting g_wallpaper_blob
+Every file in assets/sources/wallpapers/ (SVG vector art, or PNG/JPG) is
+rendered in name order. The first one is the default and is kept at full
+1920x1080; the others are stored at half size to keep the kernel small
+(the kernel scales smoothly to the real screen, and the vector designs are
+soft gradients that scale well).
 
-The kernel scales the blob to the real screen resolution at runtime
-(fb_draw_wallpaper), so TARGET only bounds quality and kernel size.
-If no source image exists an empty (width=0) blob is emitted so the
-kernel still links and falls back to a flat colour desktop.
+Writes build/generated/wallpaperN.argb (uint32 width, uint32 height, then
+little-endian ARGB pixels) and build/generated/wallpaper.s, which exports
+
+    g_wallpaper_count   number of wallpapers
+    g_wallpaper_table   pointers to the blobs
+
+If there is no source at all one empty blob is emitted so the kernel still
+links and falls back to a flat colour desktop.
 """
-import os, struct, sys
+import io, os, struct, sys
 
-TARGET_W, TARGET_H = 1920, 1080
+FULL = (1920, 1080)
+HALF = (960, 540)
 SRC_DIR = "assets/sources/wallpapers"
 OUT_DIR = "build/generated"
 
-def find_source():
+
+def sources():
     if not os.path.isdir(SRC_DIR):
-        return None
-    for name in sorted(os.listdir(SRC_DIR)):
-        if name.lower().endswith((".jpg", ".jpeg", ".png", ".bmp")):
-            return os.path.join(SRC_DIR, name)
-    return None
+        return []
+    return [os.path.join(SRC_DIR, n) for n in sorted(os.listdir(SRC_DIR))
+            if n.lower().endswith((".svg", ".png", ".jpg", ".jpeg", ".bmp"))]
+
+
+def render(path, size):
+    from PIL import Image
+    if path.lower().endswith(".svg"):
+        import cairosvg
+        png = cairosvg.svg2png(url=path, output_width=size[0], output_height=size[1])
+        return Image.open(io.BytesIO(png)).convert("RGB")
+    img = Image.open(path).convert("RGB")
+    sw, sh = img.size
+    tw, th = size
+    if sw * th >= tw * sh:                     # cover-crop to the aspect
+        nw = sh * tw // th
+        img = img.crop(((sw - nw) // 2, 0, (sw - nw) // 2 + nw, sh))
+    else:
+        nh = sw * th // tw
+        img = img.crop((0, (sh - nh) // 2, sw, (sh - nh) // 2 + nh))
+    return img.resize(size, Image.LANCZOS)
+
+
+def write_blob(path, img):
+    w, h = img.size
+    raw = img.tobytes()                        # RGB
+    data = bytearray(w * h * 4)
+    data[0::4] = raw[2::3]                     # B
+    data[1::4] = raw[1::3]                     # G
+    data[2::4] = raw[0::3]                     # R
+    data[3::4] = b"\xff" * (w * h)             # A
+    with open(path, "wb") as f:
+        f.write(struct.pack("<II", w, h))
+        f.write(data)
+
 
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
-    argb_path = os.path.join(OUT_DIR, "wallpaper.argb")
-    src = find_source()
-
-    if src is None:
-        with open(argb_path, "wb") as f:
+    blobs = []
+    for i, src in enumerate(sources()):
+        size = FULL if i == 0 else HALF
+        out = os.path.join(OUT_DIR, f"wallpaper{i}.argb")
+        write_blob(out, render(src, size))
+        blobs.append(out)
+        print(f"Packed {src} -> {out} ({size[0]}x{size[1]})")
+    if not blobs:
+        out = os.path.join(OUT_DIR, "wallpaper0.argb")
+        with open(out, "wb") as f:
             f.write(struct.pack("<II", 0, 0))
+        blobs.append(out)
         print("No wallpaper source found; embedded empty blob")
-    else:
-        from PIL import Image
-        img = Image.open(src).convert("RGB")
-        sw, sh = img.size
-        # Cover-crop to the target aspect ratio, then resize
-        if sw * TARGET_H >= TARGET_W * sh:
-            new_w = sh * TARGET_W // TARGET_H
-            x0 = (sw - new_w) // 2
-            img = img.crop((x0, 0, x0 + new_w, sh))
-        else:
-            new_h = sw * TARGET_H // TARGET_W
-            y0 = (sh - new_h) // 2
-            img = img.crop((0, y0, sw, y0 + new_h))
-        img = img.resize((TARGET_W, TARGET_H), Image.LANCZOS)
-
-        with open(argb_path, "wb") as f:
-            f.write(struct.pack("<II", TARGET_W, TARGET_H))
-            data = bytearray(TARGET_W * TARGET_H * 4)
-            px = img.load()
-            i = 0
-            for y in range(TARGET_H):
-                for x in range(TARGET_W):
-                    r, g, b = px[x, y]
-                    data[i] = b; data[i+1] = g; data[i+2] = r; data[i+3] = 0xFF
-                    i += 4
-            f.write(data)
-        print(f"Packed {src} ({sw}x{sh}) -> {argb_path} ({TARGET_W}x{TARGET_H})")
 
     with open(os.path.join(OUT_DIR, "wallpaper.s"), "w") as f:
-        f.write(".section .rodata\n"
-                ".align 4\n"
-                ".global g_wallpaper_blob\n"
-                "g_wallpaper_blob:\n"
-                f".incbin \"{argb_path}\"\n")
+        f.write(".section .rodata\n.align 4\n")
+        f.write(".global g_wallpaper_count\ng_wallpaper_count:\n")
+        f.write(f"\t.long {len(blobs)}\n")
+        f.write(".global g_wallpaper_table\ng_wallpaper_table:\n")
+        for i in range(len(blobs)):
+            f.write(f"\t.long g_wallpaper_{i}\n")
+        for i, path in enumerate(blobs):
+            f.write(f".align 4\ng_wallpaper_{i}:\n\t.incbin \"{path}\"\n")
+        f.write(".section .note.GNU-stack,\"\",@progbits\n")
     print("Generated build/generated/wallpaper.s")
+
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -8,12 +8,11 @@
 /*
  * Two-level i386 paging.
  *
- * Kernel half: physical memory is mapped 1:1 with 4 MiB pages. Those pages
- * carry the user bit but not the write bit, and CR0.WP stays clear, so the
- * kernel can write everywhere while programs can at most read kernel
- * memory. The first 4 MiB use small pages so the very first page (BIOS
- * data, null pointer) is kernel-only. Device memory above 3 GiB is
- * kernel-only.
+ * Kernel half: physical memory is mapped 1:1 with 4 MiB pages (the first
+ * 4 MiB with small pages). It is supervisor-only: programs can neither
+ * read nor write kernel memory, other programs' memory, window surfaces or
+ * device memory. Everything they need comes through system calls, which
+ * copy data in and out.
  *
  * User half: ordinary 4 KiB pages owned by the process, allocated from the
  * frame allocator and released when the process ends.
@@ -50,15 +49,15 @@ void vm_init(uint32_t identity_top) {
 
 	/* First 4 MiB with small pages; page 0 kernel-only */
 	for (uint32_t i = 0; i < 1024; i++) {
-		uint32_t flags = PTE_PRESENT | (i == 0 ? PTE_WRITE : PTE_USER);
+		uint32_t flags = PTE_PRESENT | PTE_WRITE;
 		g_first_table[i] = (i * PAGE_SIZE) | flags;
 	}
-	g_kernel_directory[0] = (uint32_t)g_first_table | PTE_PRESENT | PTE_WRITE | PTE_USER;
+	g_kernel_directory[0] = (uint32_t)g_first_table | PTE_PRESENT | PTE_WRITE;
 
 	/* The rest of RAM with large read-only-for-programs pages */
 	uint32_t large_pages = (identity_top + LARGE_PAGE - 1) / LARGE_PAGE;
 	for (uint32_t i = 1; i < large_pages && i < USER_PDE_FIRST; i++)
-		g_kernel_directory[i] = (i * LARGE_PAGE) | PDE_LARGE | PTE_PRESENT | PTE_USER;
+		g_kernel_directory[i] = (i * LARGE_PAGE) | PDE_LARGE | PTE_PRESENT | PTE_WRITE;
 
 	write_cr4(read_cr4() | 0x10);                    /* PSE: 4 MiB pages   */
 	write_cr3((uint32_t)g_kernel_directory);

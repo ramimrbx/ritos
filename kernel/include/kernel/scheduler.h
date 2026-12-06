@@ -82,9 +82,22 @@ uint32_t process_set_heap_end(uint32_t new_end);
 int  scheduler_wait_event(uint32_t timeout_ms);
 void scheduler_signal_process(int pid);
 
-/* Which window the current process draws into (window server) */
+/* Which window the current process draws into (window server), and the
+ * canvas control inside it (UI toolkit) */
 void process_set_paint_target(int window, int origin_x, int origin_y);
 int  process_get_paint_target(int* origin_x, int* origin_y);
+void process_set_paint_control(int control);
+int  process_get_paint_control(void);
+
+/* End a program; 1 if it was running */
+int  process_terminate(int pid);
+
+typedef struct {
+	int      pid;
+	char     name[THREAD_NAME_MAX];
+	uint32_t memory_kb;
+} ritos_process_info_k;
+int  process_info_list(ritos_process_info_k* out, int max);
 
 int  process_program_path(int pid, char* out, int max);
 int  process_find_by_program(const char* path);   /* pid or -1 */

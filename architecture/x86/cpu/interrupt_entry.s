@@ -192,3 +192,5 @@ thread_start_kernel:
 	call thread_exit
 1:	hlt
 	jmp 1b
+
+.section .note.GNU-stack,"",@progbits

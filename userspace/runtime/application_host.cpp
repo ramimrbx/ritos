@@ -87,10 +87,10 @@ static void copy_text(char* dst, const char* src, int max) {
 static bool in_caption_row(int y) { return y >= 0 && y < ritos::kTitlebarPx; }
 
 static void redraw() {
-	if (!g_api->window_info(g_window, &g_info) || !g_info.pixels) return;
+	if (!g_api->window_info(g_window, &g_info)) return;
 	g_api->window_begin_paint(g_window, 0, 0);
 	/* Start from transparent so the rounded corners stay see-through */
-	memset(g_info.pixels, 0, (size_t)g_info.width * g_info.height * 4);
+	g_api->fb_clear(0);
 	g_module->draw(g_module->instance);
 
 	const char* title = g_module->get_title(g_module->instance);
