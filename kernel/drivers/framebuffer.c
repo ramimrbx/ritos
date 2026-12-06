@@ -89,6 +89,11 @@ int __attribute__((weak)) fb_hw_flip_setup(uint64_t phys_addr, int w, int h,
     return 0;
 }
 void __attribute__((weak)) fb_hw_flip(int y_offset) { (void)y_offset; }
+int __attribute__((weak)) fb_hw_set_mode(uint32_t want_w, uint32_t want_h, uint32_t* w,
+                                         uint32_t* h, uint32_t* pitch, uint8_t* bpp) {
+    (void)want_w; (void)want_h; (void)w; (void)h; (void)pitch; (void)bpp;
+    return 0;
+}
 
 /* ─── Init ───────────────────────────────────────────────────────────── */
 void fb_init(uint64_t phys_addr, uint32_t pitch, uint32_t width, uint32_t height, uint8_t bpp) {

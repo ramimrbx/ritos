@@ -14,6 +14,7 @@
  */
 
 static irq_handler_t g_irq_handlers[16];
+static void tsc_calibrate(void);
 static volatile uint64_t g_ticks = 0;
 
 static const char* const g_exception_names[32] = {
@@ -189,6 +190,7 @@ void interrupt_dispatch(interrupt_frame_t* f) {
 void interrupts_init(void) {
 	descriptor_tables_init();
 	pic_init();
+	tsc_calibrate();
 	pit_init(TIMER_HZ);
 	pic_set_mask(0, 0);
 }
@@ -220,7 +222,71 @@ uint64_t timer_ticks(void) {
 	return t;
 }
 
+/*
+ * Wall-clock milliseconds.
+ *
+ * Counting timer interrupts is not enough: virtual machines (VirtualBox
+ * in particular) can deliver the 1000 Hz timer late or merge ticks, and
+ * then everything timed by it - animations, clocks, sleeps - runs slow.
+ * The processor's time-stamp counter keeps real time regardless, so once
+ * it is calibrated against the 8254 at boot it is the clock. Without a
+ * usable TSC the tick count is used.
+ */
+static uint64_t g_tsc_start = 0;
+static uint32_t g_tsc_per_ms = 0;
+
+static inline uint64_t read_tsc(void) {
+	uint32_t lo, hi;
+	__asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+	return ((uint64_t)hi << 32) | lo;
+}
+
+static int cpu_has_tsc(void) {
+	uint32_t eax, ebx, ecx, edx;
+	__asm__ volatile("cpuid" : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx) : "a"(1));
+	return (edx & (1u << 4)) != 0;
+}
+
+/* Count TSC cycles over 50 ms of 8254 channel 2 (polled, no interrupts) */
+static void tsc_calibrate(void) {
+	if (!cpu_has_tsc()) return;
+	const uint32_t pit_counts = 1193182u / 20u;       /* 50 ms */
+	uint8_t gate = inb(0x61);
+	outb(0x61, (uint8_t)((gate & ~0x02) | 0x01));    /* gate on, speaker off */
+	outb(0x43, 0xB0);                                /* ch 2, lo/hi, mode 0 */
+	outb(0x42, pit_counts & 0xFF);
+	outb(0x42, (pit_counts >> 8) & 0xFF);
+	/* restart the count so it begins now */
+	gate = inb(0x61);
+	outb(0x61, (uint8_t)(gate & ~0x01));
+	outb(0x61, (uint8_t)(gate | 0x01));
+	uint64_t t0 = read_tsc();
+	uint32_t guard = 0;
+	while (!(inb(0x61) & 0x20)) {                     /* OUT2 goes high at 0 */
+		if (++guard > 50000000u) return;              /* no PIT? keep ticks */
+	}
+	uint64_t cycles = read_tsc() - t0;
+	outb(0x61, (uint8_t)(inb(0x61) & ~0x03));
+	if (cycles >> 32) return;                         /* > 85 GHz: nonsense */
+	uint32_t per_ms = (uint32_t)cycles / 50u;
+	if (per_ms < 1000u) return;                       /* < 1 MHz: nonsense */
+	g_tsc_per_ms = per_ms;
+	g_tsc_start = read_tsc();
+	debug_log("timer: TSC ");
+	debug_log_decimal(per_ms / 1000u);
+	debug_log(" MHz\n");
+}
+
 uint32_t timer_milliseconds(void) {
+	if (g_tsc_per_ms) {
+		uint64_t d = read_tsc() - g_tsc_start;
+		uint32_t lo = (uint32_t)d, hi = (uint32_t)(d >> 32);
+		if (hi >= g_tsc_per_ms) hi %= g_tsc_per_ms;   /* after ~49 days: wrap */
+		uint32_t q, r;
+		__asm__("divl %4" : "=a"(q), "=d"(r) : "a"(lo), "d"(hi), "rm"(g_tsc_per_ms));
+		(void)r;
+		return q;
+	}
 	/* TIMER_HZ is 1000: one tick is one millisecond. Reading the low
 	 * word alone is atomic, no need to mask interrupts. */
 	return (uint32_t)g_ticks;

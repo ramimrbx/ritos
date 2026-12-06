@@ -50,7 +50,9 @@ void ui_resized(int window);
 void ui_dismiss(int window);
 void ui_window_gone(int window);
 void ui_tick(void);                       /* caret blink etc.           */
-void ui_render_pending(void);             /* paint windows that changed */
+void ui_render_pending(void);
+/* The program is about to wait for events: draw and show its windows */
+void ui_program_idle(int pid);             /* paint windows that changed */
 uint32_t ui_next_tick_ms(uint32_t fallback);
 
 /* ── Window server functions the toolkit uses ─────────────────────────── */

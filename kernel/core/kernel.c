@@ -42,6 +42,7 @@ typedef struct {
 } __attribute__((packed)) multiboot_info_t;
 
 #define MBI_FLAG_MEMORY (1u << 0)
+#define MBI_FLAG_CMDLINE (1u << 2)
 #define MBI_FLAG_MMAP   (1u << 6)
 #define MBI_FLAG_FB     (1u << 12)
 
@@ -58,6 +59,7 @@ typedef struct {
  * bootloader hands us a screen on — there is no VBE under EFI). */
 #define MB2_MAGIC       0x36D76289u
 #define MB2_TAG_END     0
+#define MB2_TAG_CMDLINE 1
 #define MB2_TAG_MMAP    6
 #define MB2_TAG_FB      8
 
@@ -95,6 +97,33 @@ void ritos_launch_gui(void);
 static uint32_t g_fb_physical = 0;
 static uint32_t g_fb_bytes    = 0;
 
+/* Screen size asked for on the kernel command line ("video=1366x768"),
+ * 0 x 0 for the best the display offers */
+static uint32_t g_want_w = 0, g_want_h = 0;
+
+static uint32_t parse_number(const char** p) {
+    uint32_t v = 0;
+    while (**p >= '0' && **p <= '9') v = v * 10 + (uint32_t)(*(*p)++ - '0');
+    return v;
+}
+
+static void parse_cmdline(const char* c) {
+    if (!c) return;
+    debug_log("cmdline: "); debug_log(c); debug_log("\n");
+    for (; *c; c++) {
+        const char* key = "video=";
+        int k = 0;
+        while (key[k] && c[k] == key[k]) k++;
+        if (key[k]) continue;
+        const char* p = c + k;
+        uint32_t w = parse_number(&p);
+        if (*p != 'x') continue;
+        p++;
+        uint32_t h = parse_number(&p);
+        if (w >= 640 && h >= 480 && w <= 4096 && h <= 4096) { g_want_w = w; g_want_h = h; }
+    }
+}
+
 static void try_fb_init(uint64_t addr, uint32_t pitch, uint32_t w, uint32_t h,
                         uint8_t bpp, uint8_t type) {
     debug_log("fb_addr="); debug_log_hex((uint32_t)addr);
@@ -104,6 +133,10 @@ static void try_fb_init(uint64_t addr, uint32_t pitch, uint32_t w, uint32_t h,
     debug_log(" bpp="); debug_log_hex(bpp);
     debug_log(" type="); debug_log_hex(type);
     debug_log("\n");
+    /* The firmware often offers only small or 16-bit modes (VirtualBox
+     * with little video memory, older BIOSes); a display controller we
+     * know can do better */
+    if (type == 1) fb_hw_set_mode(g_want_w, g_want_h, &w, &h, &pitch, &bpp);
     if (type == 1 && bpp >= 24) {
         fb_init(addr, pitch, w, h, bpp);
         if (fb_is_available()) {
@@ -126,6 +159,7 @@ static void add_memory_region(uint64_t base, uint64_t length, uint32_t firmware_
 
 static void parse_multiboot1(multiboot_info_t* mbi) {
     debug_log("mbi_flags="); debug_log_hex(mbi->flags); debug_log("\n");
+    if (mbi->flags & MBI_FLAG_CMDLINE) parse_cmdline((const char*)mbi->cmdline);
     if (mbi->flags & MBI_FLAG_FB) {
         try_fb_init(mbi->framebuffer_addr, mbi->framebuffer_pitch,
                     mbi->framebuffer_width, mbi->framebuffer_height,
@@ -153,6 +187,13 @@ static void parse_multiboot2(uint8_t* p) {
     uint32_t total = *(uint32_t*)p;
     uint8_t* end = p + total;
     p += 8;                                   /* total_size + reserved */
+    /* The command line first: it can choose the screen size */
+    for (uint8_t* q = p; q + 8 <= end;) {
+        uint32_t type = *(uint32_t*)q, size = *(uint32_t*)(q + 4);
+        if (type == MB2_TAG_END || size < 8) break;
+        if (type == MB2_TAG_CMDLINE) parse_cmdline((const char*)(q + 8));
+        q += (size + 7) & ~7u;
+    }
     while (p + 8 <= end) {
         uint32_t type = *(uint32_t*)p;
         uint32_t size = *(uint32_t*)(p + 4);

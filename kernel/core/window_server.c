@@ -26,7 +26,7 @@
 #define SHADOW_MARGIN 40          /* damage around windows with a shadow   */
 #define CORNER_RADIUS 8
 #define DESKTOP_COLOR 0xFF0F1B2Du /* shown while no desktop is running     */
-#define ANIM_MS       170         /* length of window animations           */
+#define ANIM_MS       140         /* length of window animations           */
 #define ANIM_MARGIN   72          /* damage around animating windows       */
 #define RESIZE_EDGE   6           /* grab zone inside the window border    */
 #define RESIZE_CORNER 16
@@ -1077,6 +1077,7 @@ int window_wait_event(ritos_event* out, uint32_t timeout_ms) {
 	int pid = scheduler_current_pid();
 	if (!pid || !out) return 0;
 	uint32_t deadline = timer_milliseconds() + timeout_ms;
+	ui_program_idle(pid);
 	for (;;) {
 		if (take_event(pid, out)) return 1;
 		uint32_t wait = 0;

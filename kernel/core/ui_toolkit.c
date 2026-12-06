@@ -36,6 +36,8 @@
 #define CARET_BLINK_MS   530
 #define DOUBLE_CLICK_MS  450
 #define LINE_BUFFER      512
+#define SETTLE_MS        24     /* a busy program's changes are drawn together */
+#define SHOW_DEADLINE_MS 700    /* a new window appears by then at the latest */
 
 /* ── Colours (light theme) ────────────────────────────────────────────── */
 #define C_WINDOW       0xFFF3F3F3u
@@ -117,6 +119,10 @@ typedef struct {
 	int       caption_hover, caption_pressed;
 	int       focused;                /* window has keyboard focus    */
 	int       dirty;
+	uint32_t  dirty_since;
+	int       urgent;                 /* changed by input: draw at once */
+	int       pending_show;           /* shown once the program is ready */
+	uint32_t  show_deadline;
 	uint32_t  last_title_click;
 	uint32_t  close_requested;
 	int       scroll_drag, scroll_grab;
@@ -163,9 +169,16 @@ static control_t* control(uiwin_t* u, int id) {
 	return 0;
 }
 
+/* Something changed. The window is drawn again once the program is
+ * waiting for events (so a program building or updating its window is
+ * drawn once, not once per call), or after SETTLE_MS at the latest. */
 static void dirty(uiwin_t* u) {
 	if (!u) return;
+	if (!u->dirty) u->dirty_since = timer_milliseconds();
 	u->dirty = 1;
+	/* Changes made by the system itself (hover, typing, scrolling) show
+	 * right away; the program's own changes wait until it is idle */
+	if (!scheduler_current_pid()) u->urgent = 1;
 	scheduler_notify_input();          /* wakes the compositor */
 }
 
@@ -815,6 +828,7 @@ static void paint_menu(uiwin_t* u, int W, int H) {
 static void render(uiwin_t* u) {
 	uint32_t* px; int W, H;
 	u->dirty = 0;
+	u->urgent = 0;
 	if (!ws_surface(u->window, &px, &W, &H)) return;
 	int maximized = (ws_window_flags(u->window) & RITOS_WINDOW_MAXIMIZED) != 0;
 	fb_target_set(px, W, H, 0, 0);
@@ -855,9 +869,36 @@ static void render(uiwin_t* u) {
 	ws_present(u->window, 0, 0, 0, 0);
 }
 
+static void show_now(uiwin_t* u) {
+	u->pending_show = 0;
+	if (u->dirty) render(u);
+	ws_action(u->window, RITOS_WINDOW_SHOW);
+}
+
+/* Compositor: draw what has settled, show windows whose program is slow */
 void ui_render_pending(void) {
-	for (int i = 0; i < UI_MAX_WINDOWS; i++)
-		if (g_ui[i].used && g_ui[i].dirty) render(&g_ui[i]);
+	uint32_t now = timer_milliseconds();
+	for (int i = 0; i < UI_MAX_WINDOWS; i++) {
+		uiwin_t* u = &g_ui[i];
+		if (!u->used) continue;
+		if (u->pending_show) {
+			if ((int32_t)(now - u->show_deadline) >= 0) show_now(u);
+			continue;
+		}
+		/* Menus, dialogs and input feedback are drawn at once */
+		if (u->dirty && (u->urgent || u->kind != KIND_APP || now - u->dirty_since >= SETTLE_MS))
+			render(u);
+	}
+}
+
+/* The program asked for its next event: everything it changed is done */
+void ui_program_idle(int pid) {
+	for (int i = 0; i < UI_MAX_WINDOWS; i++) {
+		uiwin_t* u = &g_ui[i];
+		if (!u->used || u->pid != pid) continue;
+		if (u->pending_show) show_now(u);
+		else if (u->dirty) render(u);
+	}
 }
 
 /* ── Window bookkeeping ───────────────────────────────────────────────── */
@@ -946,14 +987,19 @@ int ui_window_create(const char* title, int width, int height, uint32_t flags) {
 	if (x < 0) x = 0;
 	if (y < 0) y = 0;
 
+	/* The window appears when the program has built it and waits for
+	 * events, so it opens complete instead of filling in on screen */
 	uint32_t wflags = RITOS_WINDOW_SHADOW;
-	if (!(flags & UI_WINDOW_HIDDEN)) wflags |= RITOS_WINDOW_VISIBLE;
 	if (flags & UI_WINDOW_RESIZABLE) wflags |= RITOS_WINDOW_RESIZABLE;
 	uiwin_t* u = new_window(pid, KIND_APP, title, x, y, width, height + TITLE_H,
 	                        RITOS_LAYER_NORMAL, wflags);
 	if (!u) return -1;
 	u->flags = flags;
 	if (!(flags & UI_WINDOW_RESIZABLE)) u->flags |= UI_WINDOW_NO_MAXIMIZE;
+	if (!(flags & UI_WINDOW_HIDDEN)) {
+		u->pending_show = 1;
+		u->show_deadline = timer_milliseconds() + SHOW_DEADLINE_MS;
+	}
 	load_icon(u);
 	return u->window;
 }
@@ -1895,6 +1941,8 @@ void ui_tick(void) {
 }
 
 uint32_t ui_next_tick_ms(uint32_t fallback) {
+	for (int i = 0; i < UI_MAX_WINDOWS; i++)
+		if (g_ui[i].used && (g_ui[i].dirty || g_ui[i].pending_show) && fallback > 16) fallback = 16;
 	if (!caret_wanted()) return fallback;
 	uint32_t since = timer_milliseconds() - g_caret_changed;
 	uint32_t left = since >= CARET_BLINK_MS ? 1 : CARET_BLINK_MS - since;

@@ -370,6 +370,31 @@ qemu-system-i386 -cdrom build/ritos-v0.8.0.iso -m 256 -serial stdio
 
 or simply `make run`.
 
+### VirtualBox
+
+Create a VM with type **Other**, version **Other/Unknown** (32-bit), at least
+256 MB of RAM, and attach the ISO as the optical drive. Then in
+**Settings → Display**:
+
+*   **Video Memory: 32 MB** (at least 16 MB). The screen size depends on it:
+    RitOS picks the largest of 1920×1080, 1680×1050, 1600×900, 1440×900,
+    1368×768, 1280×800, 1280×720 and 1024×768 that the video memory holds.
+    With the 4 MB some VM types start with, the screen stays at 1280×800 or
+    smaller.
+*   **Graphics Controller: VBoxVGA** or **VMSVGA**. RitOS sets the screen
+    size itself through the controller, so it is not limited to the few
+    modes VirtualBox's BIOS offers.
+
+To choose a size yourself, open **Screen size** in the boot menu (press an
+arrow key while the menu counts down) and pick one; on real hardware that
+entry asks the firmware for that size.
+
+RitOS keeps time with the processor's time-stamp counter, so animations and
+clocks run at the right speed even when a virtual machine delivers timer
+interrupts late.
+
+QEMU's default display (`-vga std`) works the same way.
+
 ### Emulation Controls & Keyboard Shortcuts
 
 Once the system boots, you will see a GRUB bootloader menu. Press **Enter** to boot RitOS. After the boot sequence loads, the C++ GUI desktop will launch:

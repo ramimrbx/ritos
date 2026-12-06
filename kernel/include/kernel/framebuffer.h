@@ -8,6 +8,13 @@
 extern "C" {
 #endif
 
+/* Display-controller hook (port driver): switch the running mode to
+ * want_w x want_h in 32-bit colour, or to the best size the controller and
+ * its memory allow when want_w is 0 (also when the firmware's mode has
+ * fewer colours). Updates w, h, pitch and bpp; 1 if the mode changed. */
+int fb_hw_set_mode(uint32_t want_w, uint32_t want_h, uint32_t* w, uint32_t* h,
+                   uint32_t* pitch, uint8_t* bpp);
+
 /* Initialize framebuffer from multiboot info fields */
 void fb_init(uint64_t phys_addr, uint32_t pitch, uint32_t width, uint32_t height, uint8_t bpp);
 

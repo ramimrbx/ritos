@@ -9,9 +9,15 @@
  * between: fb_flush copies the frame into the hidden page and moves the
  * scanout origin atomically, so a frame can never appear half-drawn.
  *
+ * It also picks the screen size: firmware often offers only small modes
+ * (VirtualBox's BIOS stops short of most wide-screen sizes), while the
+ * controller itself can show any size its video memory holds.
+ *
  * On hardware without this controller detection fails and the portable
- * framebuffer core falls back to plain dirty-rect copies.
+ * framebuffer core keeps the firmware's mode and falls back to plain
+ * dirty-rect copies.
  */
+#include <kernel/debug_log.h>
 #include <kernel/framebuffer.h>
 #include <kernel/input_output.h>
 
@@ -34,6 +40,7 @@
 
 #define DISPI_DISABLED      0x00
 #define DISPI_ENABLED       0x01
+#define DISPI_GETCAPS       0x02
 #define DISPI_LFB_ENABLED   0x40
 #define DISPI_NOCLEARMEM    0x80
 
@@ -87,4 +94,89 @@ int fb_hw_flip_setup(uint64_t phys_addr, int w, int h, int bpp,
 
 void fb_hw_flip(int y_offset) {
     dispi_write(DISPI_INDEX_Y_OFFSET, (uint16_t)y_offset);
+}
+
+/* Sizes tried, best first, when no size was asked for */
+static const uint16_t g_sizes[][2] = {
+    { 1920, 1080 }, { 1680, 1050 }, { 1600, 900 }, { 1440, 900 },
+    { 1368, 768 }, { 1280, 800 }, { 1280, 720 }, { 1024, 768 },
+};
+
+int fb_hw_set_mode(uint32_t want_w, uint32_t want_h, uint32_t* w, uint32_t* h,
+                   uint32_t* pitch, uint8_t* bpp) {
+    uint16_t id = dispi_read(DISPI_INDEX_ID);
+    if (id < DISPI_ID_MIN || id > DISPI_ID_MAX) return 0;
+
+    uint32_t vram = (uint32_t)dispi_read(DISPI_INDEX_VRAM_64K) * 64u * 1024u;
+    /* The largest mode the controller supports */
+    uint16_t enable = dispi_read(DISPI_INDEX_ENABLE);
+    dispi_write(DISPI_INDEX_ENABLE, (uint16_t)(enable | DISPI_GETCAPS));
+    uint32_t max_w = dispi_read(DISPI_INDEX_XRES);
+    uint32_t max_h = dispi_read(DISPI_INDEX_YRES);
+    dispi_write(DISPI_INDEX_ENABLE, enable);
+    if (max_w < 640 || max_h < 480) { max_w = 1920; max_h = 1080; }
+
+    debug_log("display: controller ");
+    debug_log_hex(id);
+    debug_log(", video memory ");
+    debug_log_decimal(vram / (1024 * 1024));
+    debug_log(" MiB, firmware mode ");
+    debug_log_decimal(*w); debug_log("x"); debug_log_decimal(*h);
+    debug_log("x"); debug_log_decimal(*bpp); debug_log("\n");
+
+    uint32_t nw = 0, nh = 0;
+    if (want_w) {
+        /* Asked for: use it if it fits, as a width the controller likes */
+        want_w &= ~7u;
+        if (want_w <= max_w && want_h <= max_h && (!vram || want_w * want_h * 4u <= vram)) {
+            nw = want_w; nh = want_h;
+        }
+    }
+    if (!nw) {
+        for (unsigned i = 0; i < sizeof(g_sizes) / sizeof(g_sizes[0]); i++) {
+            uint32_t cw = g_sizes[i][0], ch = g_sizes[i][1];
+            if (cw > max_w || ch > max_h) continue;
+            if (vram && cw * ch * 4u > vram) continue;
+            nw = cw; nh = ch;
+            break;
+        }
+        /* Never smaller than what the firmware already gave us, unless
+         * that mode is not 32-bit colour */
+        if (*bpp == 32 && nw * nh <= *w * *h) nw = 0;
+    }
+    if (!nw || (nw == *w && nh == *h && *bpp == 32)) {
+        if (vram && vram < 1920u * 1080u * 4u && !want_w) {
+            debug_log("display: more video memory allows a larger screen "
+                      "(16 MiB for 1920x1080)\n");
+        }
+        return 0;
+    }
+
+    dispi_write(DISPI_INDEX_ENABLE,      DISPI_DISABLED);
+    dispi_write(DISPI_INDEX_XRES,        (uint16_t)nw);
+    dispi_write(DISPI_INDEX_YRES,        (uint16_t)nh);
+    dispi_write(DISPI_INDEX_BPP,         32);
+    dispi_write(DISPI_INDEX_VIRT_WIDTH,  (uint16_t)nw);
+    dispi_write(DISPI_INDEX_VIRT_HEIGHT, (uint16_t)nh);
+    dispi_write(DISPI_INDEX_X_OFFSET,    0);
+    dispi_write(DISPI_INDEX_Y_OFFSET,    0);
+    dispi_write(DISPI_INDEX_ENABLE,      DISPI_ENABLED | DISPI_LFB_ENABLED);
+
+    if (dispi_read(DISPI_INDEX_XRES) != nw || dispi_read(DISPI_INDEX_YRES) != nh ||
+        dispi_read(DISPI_INDEX_BPP) != 32) {
+        /* Not accepted: put the firmware's mode back */
+        dispi_write(DISPI_INDEX_ENABLE,      DISPI_DISABLED);
+        dispi_write(DISPI_INDEX_XRES,        (uint16_t)*w);
+        dispi_write(DISPI_INDEX_YRES,        (uint16_t)*h);
+        dispi_write(DISPI_INDEX_BPP,         *bpp);
+        dispi_write(DISPI_INDEX_VIRT_WIDTH,  (uint16_t)(*pitch / (*bpp / 8u)));
+        dispi_write(DISPI_INDEX_VIRT_HEIGHT, (uint16_t)*h);
+        dispi_write(DISPI_INDEX_ENABLE,      DISPI_ENABLED | DISPI_LFB_ENABLED);
+        debug_log("display: mode change refused\n");
+        return 0;
+    }
+    debug_log("display: switched to ");
+    debug_log_decimal(nw); debug_log("x"); debug_log_decimal(nh); debug_log("\n");
+    *w = nw; *h = nh; *pitch = nw * 4u; *bpp = 32;
+    return 1;
 }
