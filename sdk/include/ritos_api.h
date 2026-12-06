@@ -218,6 +218,8 @@ typedef struct ritos_event {
 #define UI_ICON_PALETTE   11
 #define UI_ICON_SYSTEM    12
 #define UI_ICON_TRASH     13
+#define UI_ICON_NETWORK   14
+#define UI_ICON_USB       15
 
 /* Menu items (ui_menu) */
 #define UI_MENU_DISABLED  0x1u

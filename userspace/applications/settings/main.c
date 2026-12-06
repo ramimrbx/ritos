@@ -20,7 +20,7 @@
 #endif
 #define APPEARANCE_FILE "/users/" RITOS_USER_NAME "/configuration/appearance.txt"
 
-enum { PAGE_PERSONAL, PAGE_DISPLAY, PAGE_SYSTEM, PAGE_ABOUT, PAGES };
+enum { PAGE_PERSONAL, PAGE_DISPLAY, PAGE_NETWORK, PAGE_DEVICES, PAGE_SYSTEM, PAGE_ABOUT, PAGES };
 
 static int g_win, g_nav;
 static int g_page_controls[PAGES][48];
@@ -70,8 +70,8 @@ static int card(int page, int x, int y, int w, int h) {
 
 /* A row in a card: name on the left, value on the right */
 static int row(int page, int y, const char* name, const char* value) {
-	label(page, PAGE_X + 20, y, 240, 22, name, UI_TEXT_BODY);
-	int v = label(page, PAGE_X + 260, y, W - PAGE_X - 300, 22, value, UI_TEXT_SECONDARY | UI_ALIGN_RIGHT);
+	label(page, PAGE_X + 20, y, 170, 22, name, UI_TEXT_BODY);
+	int v = label(page, PAGE_X + 190, y, W - PAGE_X - 230, 22, value, UI_TEXT_SECONDARY | UI_ALIGN_RIGHT);
 	ui_anchor(g_win, v, UI_ANCHOR_LEFT | UI_ANCHOR_TOP | UI_ANCHOR_RIGHT);
 	return v;
 }
@@ -239,6 +239,99 @@ static void build_system(void) {
 	ui_style(g_win, g_shutdown, UI_STYLE_DANGER);
 }
 
+/* ── Network ──────────────────────────────────────────────────────────── */
+
+static int g_net_state, g_net_adapter, g_net_address, g_net_gateway, g_net_dns, g_net_mac, g_net_traffic;
+
+static void update_network(void) {
+	ritos_net_info n;
+	rt_net_info(&n);
+	char text[96], a[20], b[20];
+	if (!n.present) {
+		ui_set_text(g_win, g_net_state, "No network card");
+		ui_set_text(g_win, g_net_adapter, "No supported card found");
+		return;
+	}
+	ui_set_text(g_win, g_net_state, !n.link ? "Cable unplugged" : n.configured ? "Connected" : "Connecting...");
+	ui_set_text(g_win, g_net_adapter, n.adapter);
+	rt_ip_text(n.address, a, sizeof(a));
+	rt_ip_text(n.netmask, b, sizeof(b));
+	if (n.configured) rt_format(text, sizeof(text), "%s  (mask %s)", a, b);
+	else rt_copy(text, "-", sizeof(text));
+	ui_set_text(g_win, g_net_address, text);
+	rt_ip_text(n.gateway, a, sizeof(a));
+	ui_set_text(g_win, g_net_gateway, n.configured ? a : "-");
+	rt_ip_text(n.dns, a, sizeof(a));
+	ui_set_text(g_win, g_net_dns, n.configured ? a : "-");
+	rt_format(text, sizeof(text), "%02x:%02x:%02x:%02x:%02x:%02x", n.mac[0], n.mac[1], n.mac[2], n.mac[3], n.mac[4], n.mac[5]);
+	ui_set_text(g_win, g_net_mac, text);
+	rt_format(text, sizeof(text), "%u sent, %u received", n.sent, n.received);
+	ui_set_text(g_win, g_net_traffic, text);
+}
+
+static void build_network(void) {
+	int p = PAGE_NETWORK;
+	label(p, PAGE_X, 20, 400, 32, "Network", UI_TEXT_TITLE);
+
+	card(p, PAGE_X, 70, W - PAGE_X - 20, 270);
+	label(p, PAGE_X + 20, 84, 200, 24, "Ethernet", UI_TEXT_SUBTITLE);
+	g_net_state = label(p, PAGE_X + 220, 88, W - PAGE_X - 260, 20, "", UI_TEXT_ACCENT | UI_ALIGN_RIGHT);
+	ui_anchor(g_win, g_net_state, UI_ANCHOR_LEFT | UI_ANCHOR_TOP | UI_ANCHOR_RIGHT);
+	g_net_adapter = row(p, 120, "Adapter", "");
+	g_net_address = row(p, 152, "IP address", "");
+	g_net_gateway = row(p, 184, "Gateway", "");
+	g_net_dns     = row(p, 216, "DNS server", "");
+	g_net_mac     = row(p, 248, "Hardware address", "");
+	g_net_traffic = row(p, 280, "Frames", "");
+
+	card(p, PAGE_X, 352, W - PAGE_X - 20, 96);
+	label(p, PAGE_X + 20, 366, 200, 24, "Wi-Fi", UI_TEXT_SUBTITLE);
+	label(p, PAGE_X + 20, 396, W - PAGE_X - 60, 44,
+	      "No Wi-Fi adapter RitOS can drive yet. Wired Ethernet (Intel PRO/1000) and the "
+	      "network of virtual machines work.", UI_TEXT_SECONDARY | UI_TEXT_CAPTION | UI_TEXT_WRAP);
+}
+
+/* ── Devices ──────────────────────────────────────────────────────────── */
+
+static int g_device_list;
+
+static void update_devices(void) {
+	char* list = (char*)malloc(8192);
+	if (!list) return;
+	rt_devices(list, 8192);
+	ui_list_clear(g_win, g_device_list);
+	char* line = list;
+	while (*line) {
+		char* end = strchr(line, '\n');
+		if (end) *end = '\0';
+		char* name = strchr(line, '|');
+		char* detail = name ? strchr(name + 1, '|') : 0;
+		if (name) *name++ = '\0';
+		if (detail) *detail++ = '\0';
+		char title[160];
+		if (!strcmp(line, "PCI")) rt_copy(title, name ? name : "", sizeof(title));
+		else rt_format(title, sizeof(title), "%s: %s", line, name ? name : "");
+		int icon = UI_ICON_SYSTEM;
+		if (!strcmp(line, "Display")) icon = UI_ICON_DESKTOP;
+		else if (!strcmp(line, "Network")) icon = UI_ICON_NETWORK;
+		else if (!strcmp(line, "Keyboard") || !strcmp(line, "Mouse") || !strcmp(line, "USB device") || !strcmp(line, "USB hub")) icon = UI_ICON_USB;
+		else if (!strcmp(line, "Disk") || !strcmp(line, "USB drive")) icon = UI_ICON_DISK;
+		ui_list_add(g_win, g_device_list, title, detail ? detail : "", icon);
+		if (!end) break;
+		line = end + 1;
+	}
+	free(list);
+}
+
+static void build_devices(void) {
+	int p = PAGE_DEVICES;
+	label(p, PAGE_X, 20, 400, 32, "Devices", UI_TEXT_TITLE);
+	label(p, PAGE_X, 56, W - PAGE_X - 20, 20, "Hardware RitOS found. USB devices can be plugged in and out while it runs.",
+	      UI_TEXT_SECONDARY | UI_TEXT_CAPTION);
+	g_device_list = add(p, ui_list(g_win, PAGE_X, 84, W - PAGE_X - 20, H - 100));
+	ui_anchor(g_win, g_device_list, UI_ANCHOR_ALL);
+}
+
 /* ── About ────────────────────────────────────────────────────────────── */
 
 static void build_about(void) {
@@ -273,6 +366,8 @@ static void show_page(int page) {
 	for (int p = 0; p < PAGES; p++)
 		for (int i = 0; i < g_page_count[p]; i++) ui_show(g_win, g_page_controls[p][i], p == page);
 	if (page == PAGE_SYSTEM) update_system();
+	if (page == PAGE_NETWORK) update_network();
+	if (page == PAGE_DEVICES) update_devices();
 }
 
 int main(void) {
@@ -284,12 +379,16 @@ int main(void) {
 	ui_anchor(g_win, g_nav, UI_ANCHOR_LEFT | UI_ANCHOR_TOP | UI_ANCHOR_BOTTOM);
 	ui_list_add(g_win, g_nav, "Personalization", 0, UI_ICON_PALETTE);
 	ui_list_add(g_win, g_nav, "Display", 0, UI_ICON_DESKTOP);
+	ui_list_add(g_win, g_nav, "Network", 0, UI_ICON_NETWORK);
+	ui_list_add(g_win, g_nav, "Devices", 0, UI_ICON_USB);
 	ui_list_add(g_win, g_nav, "System", 0, UI_ICON_SYSTEM);
 	ui_list_add(g_win, g_nav, "About", 0, UI_ICON_INFO);
 	ui_set_value(g_win, g_nav, PAGE_PERSONAL);
 
 	build_personal();
 	build_display();
+	build_network();
+	build_devices();
 	build_system();
 	build_about();
 
@@ -299,6 +398,8 @@ int main(void) {
 		if (!strcmp(argument, "system")) start = PAGE_SYSTEM;
 		else if (!strcmp(argument, "display")) start = PAGE_DISPLAY;
 		else if (!strcmp(argument, "about")) start = PAGE_ABOUT;
+		else if (!strcmp(argument, "network")) start = PAGE_NETWORK;
+		else if (!strcmp(argument, "devices")) start = PAGE_DEVICES;
 	}
 	ui_set_value(g_win, g_nav, start);
 	show_page(start);
@@ -307,6 +408,12 @@ int main(void) {
 	for (;;) {
 		int got = ui_wait(&e, 1000);
 		if (g_current == PAGE_SYSTEM) update_system();
+		if (g_current == PAGE_NETWORK) update_network();
+		static uint32_t devices_at;
+		if (g_current == PAGE_DEVICES && rt_uptime_ms() - devices_at > 3000) {
+			devices_at = rt_uptime_ms();
+			update_devices();
+		}
 		if (!got) continue;
 		if (e.type == RITOS_EVENT_CLOSE) break;
 		if (e.type == UI_EVENT_CHANGE && e.x == g_nav && e.y >= 0) show_page(e.y);

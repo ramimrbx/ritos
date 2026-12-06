@@ -116,6 +116,7 @@ static void cmd_help(void) {
 	    "  net                  network card and address\n"
 	    "  ping <host>          check that a computer answers\n"
 	    "  devices              hardware the system found\n"
+	    "  browse <address>     open a web page in Browser\n"
 	    "  echo <text>          print text\n"
 	    "  clear                clear the screen\n"
 	    "  exit                 close the terminal\n");
@@ -325,6 +326,11 @@ static void run_command(char* line) {
 		resolve(arg, path, sizeof(path));
 		if (has_ext(path, ".rbx")) rt_launch(path);
 		else if (has_ext(path, ".bmp") || has_ext(path, ".rimg")) rt_open_with("Image Viewer", path);
+		else if (has_ext(path, ".html") || has_ext(path, ".htm")) {
+			char url[220];
+			rt_format(url, sizeof(url), "file://%s", path);
+			rt_open_with("Browser", url);
+		}
 		else if (rt_file_exists(path)) rt_open_with("Text Editor", path);
 		else if (rt_launch(arg) < 0) outf("open: %s not found\n", arg, 0);
 	} else if (!strcmp(line, "ps")) cmd_ps();
@@ -363,6 +369,7 @@ static void run_command(char* line) {
 	}
 	else if (!strcmp(line, "net") || !strcmp(line, "ifconfig") || !strcmp(line, "ipconfig")) cmd_net();
 	else if (!strcmp(line, "ping")) cmd_ping(arg);
+	else if (!strcmp(line, "browse") || !strcmp(line, "web")) rt_open_with("Browser", arg ? arg : "about:home");
 	else if (!strcmp(line, "devices") || !strcmp(line, "lspci") || !strcmp(line, "lsusb")) cmd_devices();
 	else if (!strcmp(line, "exit")) rt_exit(0);
 	else {

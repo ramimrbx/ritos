@@ -57,7 +57,7 @@ console_shell_ADDR  = 0x40000040
 ifeq ($(NOGUI),1)
 APPS = console_shell calculator text_editor file_manager calendar settings clock system_monitor terminal
 else
-APPS = desktop taskbar start_menu calculator text_editor file_manager calendar settings clock system_monitor terminal image_viewer file_dialog
+APPS = desktop taskbar start_menu calculator text_editor file_manager calendar settings clock system_monitor terminal image_viewer file_dialog browser
 endif
 
 # Each app builds in its own mirrored directory.
@@ -73,7 +73,7 @@ app_vfs_dir = /system/$(if $(filter $(1),$(SHELL_APPS) console_shell),shell,exec
 # Shortcuts (.stct): tiny files whose content is the target executable path.
 # Desktop icons come from /users/$(USER_NAME)/desktop, start-menu entries
 # from /users/$(USER_NAME)/launcher. Underscores in names display as spaces.
-DESKTOP_SHORTCUTS  = System_Monitor=system_monitor Calculator=calculator Text_Editor=text_editor File_Manager=file_manager Clock=clock Calendar=calendar Settings=settings Terminal=terminal
+DESKTOP_SHORTCUTS  = Browser=browser System_Monitor=system_monitor Calculator=calculator Text_Editor=text_editor File_Manager=file_manager Clock=clock Calendar=calendar Settings=settings Terminal=terminal
 LAUNCHER_SHORTCUTS = $(DESKTOP_SHORTCUTS) Image_Viewer=image_viewer
 
 stct_name = $(word 1,$(subst =, ,$(1)))
@@ -86,7 +86,8 @@ EMBED_FILES = $(foreach app,$(APPS),$(call app_vfs_dir,$(app))/$(app).rbx=$(BUIL
               $(foreach s,$(DESKTOP_SHORTCUTS),/users/$(USER_NAME)/desktop/$(call stct_name,$(s)).stct=$(STCT_DIR)/desktop/$(call stct_name,$(s)).stct) \
               $(foreach s,$(LAUNCHER_SHORTCUTS),/users/$(USER_NAME)/launcher/$(call stct_name,$(s)).stct=$(STCT_DIR)/launcher/$(call stct_name,$(s)).stct) \
               /users/$(USER_NAME)/desktop/Recycle_Bin.stct=$(STCT_DIR)/desktop/Recycle_Bin.stct \
-              /system/icons/recycle_bin.argb=assets/generated/icons/recycle_bin.argb
+              /system/icons/recycle_bin.argb=assets/generated/icons/recycle_bin.argb \
+              /users/$(USER_NAME)/documents/Welcome.html=assets/sources/pages/welcome.html
 
 # Example programs built with the SDK, installed in /apps (programs there
 # show up in the start menu)
@@ -195,7 +196,7 @@ $(STCT_DIR)/.stamp: Makefile
 	@touch $@
 
 # ── VFS embedding (generated source lives under build/generated) ──────────
-$(GEN)/embedded_apps.cpp: $(APPS_RBX) $(SDK_EXAMPLE_RBX) $(PICTURE_FILES) $(STCT_DIR)/.stamp $(TOOLS)/embed_filesystem assets/generated/icons/recycle_bin.argb
+$(GEN)/embedded_apps.cpp: $(APPS_RBX) $(SDK_EXAMPLE_RBX) $(PICTURE_FILES) $(STCT_DIR)/.stamp $(TOOLS)/embed_filesystem assets/generated/icons/recycle_bin.argb assets/sources/pages/welcome.html
 	@mkdir -p $(@D)
 	$(TOOLS)/embed_filesystem $@ $(EMBED_FILES)
 
@@ -217,10 +218,10 @@ $(GEN)/wallpaper.o: $(GEN)/wallpaper.s
 $(BUILD)/userspace/shell/desktop/desktop.rbx:                   RBX_TYPE = program
 $(BUILD)/userspace/applications/console_shell/console_shell.rbx: RBX_TYPE = program
 # Every app is a standalone program
-$(foreach app,calculator text_editor file_manager calendar settings clock system_monitor terminal image_viewer file_dialog,$(eval $(BUILD)/userspace/applications/$(app)/$(app).rbx: RBX_TYPE = program))
+$(foreach app,calculator text_editor file_manager calendar settings clock system_monitor terminal image_viewer file_dialog browser,$(eval $(BUILD)/userspace/applications/$(app)/$(app).rbx: RBX_TYPE = program))
 
 # Apps with an icon get it embedded in their .rbx (32x32 ARGB)
-ICON_APPS = system_monitor calculator text_editor file_manager clock calendar settings terminal image_viewer file_dialog
+ICON_APPS = system_monitor calculator text_editor file_manager clock calendar settings terminal image_viewer file_dialog browser
 define APP_ICON_template
 $(BUILD)/$(call app_dir,$(1))/$(1).rbx: RBX_ICON = assets/generated/icons/$(1).argb
 $(BUILD)/$(call app_dir,$(1))/$(1).rbx: assets/generated/icons/$(1).argb
@@ -257,7 +258,7 @@ $(BUILD)/userspace/applications/console_shell/console_shell.elf: $(BUILD)/usersp
 
 # System applications are ordinary SDK programs: C sources in their folder,
 # linked with the SDK runtime only (see sdk/README.md)
-SYSTEM_APPS = calculator text_editor file_manager calendar settings clock system_monitor terminal image_viewer file_dialog
+SYSTEM_APPS = calculator text_editor file_manager calendar settings clock system_monitor terminal image_viewer file_dialog browser
 define SYSTEM_APP_template
 $(BUILD)/userspace/applications/$(1)/$(1).elf: $(patsubst %.c,$(BUILD)/%.o,$(wildcard userspace/applications/$(1)/*.c)) $(SDK_START) $(SDK_LIBC)
 	@mkdir -p $$(@D)

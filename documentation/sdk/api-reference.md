@@ -2,7 +2,7 @@
 
 Everything a program can do, as declared in `sdk/include/ritos.h` (friendly
 functions) and `sdk/include/ritos_api.h` (the system interface table and
-constants). API version: **5**.
+constants). API version: **7**.
 
 Return values: functions returning `int` give 1 (or a count, an id) on
 success and 0 or a negative number on failure, unless stated otherwise.
@@ -272,6 +272,50 @@ if (e.type == UI_EVENT_FILE && e.x == saving && e.y) {
 
 The usual pattern: Save writes to the file the document came from and only
 shows the dialog for a new document; Save As always shows it.
+
+## Network (API v7)
+
+| Function | Description |
+|---|---|
+| `int rt_net_info(ritos_net_info* out)` | card, link, address, gateway, DNS |
+| `int rt_resolve(const char* host, uint32_t* address)` | name or `a.b.c.d` to an address; 0 on success |
+| `int rt_connect(uint32_t address, int port, int timeout_ms)` | open a TCP connection: a handle > 0, or -1 |
+| `int rt_send(int handle, const void* data, int length)` | send; returns the bytes taken |
+| `int rt_receive(int handle, void* out, int max, int timeout_ms)` | bytes, `RITOS_NET_CLOSED` (0), `RITOS_NET_ERROR` or `RITOS_NET_TIMEOUT`; a negative timeout waits for ever |
+| `int rt_close(int handle)` | finish the connection |
+| `int rt_ping(uint32_t address, int timeout_ms)` | round trip in ms, or -1 |
+| `void rt_ip_text(uint32_t address, char* out, int max)` | `"a.b.c.d"` |
+| `int rt_devices(char* out, int max)` | the hardware found: `kind|name|detail` lines |
+
+Addresses are IPv4 in network order (the bytes `a, b, c, d` in memory).
+Connections close by themselves when the program ends. A minimal HTTP
+request:
+
+```c
+uint32_t ip;
+if (rt_resolve("example.com", &ip) == 0) {
+    int c = rt_connect(ip, 80, 10000);
+    const char* q = "GET / HTTP/1.0\r\nHost: example.com\r\n\r\n";
+    rt_send(c, q, strlen(q));
+    char buffer[4096];
+    int n;
+    while ((n = rt_receive(c, buffer, sizeof(buffer), 10000)) > 0) use(buffer, n);
+    rt_close(c);
+}
+```
+
+```c
+typedef struct ritos_net_info {
+    int present, link, configured, wireless;
+    uint8_t mac[6], reserved[2];
+    uint32_t address, netmask, gateway, dns;
+    char adapter[48];
+    uint32_t sent, received;
+} ritos_net_info;
+```
+
+To open a page for the user, start the default browser with it:
+`rt_open_with("Browser", "http://example.com/")`.
 
 ## The interface table
 

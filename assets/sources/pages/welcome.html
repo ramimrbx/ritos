@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head><title>Getting started with RitOS</title></head>
+<body>
+<h1>Getting started with RitOS</h1>
+<p>RitOS runs on its own kernel. Every program lives in its own protected memory and reaches
+the system only through the <b>RitOS API</b>. This page is a local file, opened by the
+<b>Browser</b>, the system's web browser.</p>
+
+<h2>On the desktop</h2>
+<ul>
+<li><b>Start menu</b>: the Windows key, or the button in the corner of the taskbar.</li>
+<li><b>Quick settings</b>: the sliders next to the clock, with dark mode and the display.</li>
+<li><b>Recycle Bin</b>: deleted files wait there until you empty it.</li>
+</ul>
+
+<h2>The internet</h2>
+<p>RitOS has a wired network driver (Intel PRO/1000, the card QEMU and VirtualBox show) and
+gets its address by itself (DHCP). Type an address or a search into the Browser's address bar.
+Secure (https) sites open through a reader service for now.</p>
+
+<h2>USB</h2>
+<p>Keyboards, mice and flash drives work on USB 3 (xHCI) controllers. A flash drive with a FAT
+file system appears as the <b>Disk</b> in File Manager. In VirtualBox, choose
+<i>USB 3.0 (xHCI) Controller</i> in the machine's USB settings.</p>
+
+<h2>Terminal commands</h2>
+<pre>net            network card and address
+ping host      check that a computer answers
+devices        hardware RitOS found
+browse address open a page in the Browser</pre>
+
+<h2>Write your own apps</h2>
+<p>Build programs with the RitOS SDK, put the .rbx file in /apps and it shows up in the start menu.</p>
+<hr>
+<p><small>RitOS is free software under the GNU General Public License, version 2.</small></p>
+</body>
+</html>

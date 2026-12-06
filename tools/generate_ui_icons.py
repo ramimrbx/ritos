@@ -12,7 +12,7 @@ SRC = "assets/sources/ui_icons"
 OUT = "assets/generated/ui_icons.h"
 SIZE = 20
 ORDER = ["folder", "file", "document", "image", "app", "disk", "home",
-         "desktop", "settings", "info", "palette", "system", "trash"]
+         "desktop", "settings", "info", "palette", "system", "trash", "network", "usb"]
 
 
 def main():

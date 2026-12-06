@@ -11,9 +11,14 @@ the RitOS API**: it never sees kernel memory, the screen or the devices. A
 crashing app closes only its own window; a crashing desktop is restarted
 while the apps keep running.
 
-Built in: File Manager, Text Editor, Calculator, Clock (with stopwatch and
-timer), Calendar, System Monitor (with End task), Settings (wallpapers),
-Terminal and Image Viewer — all ordinary SDK programs.
+Built in: Browser (the default web browser), File Manager, Text Editor,
+Calculator, Clock (with stopwatch and timer), Calendar, System Monitor (with
+End task), Settings (wallpapers, display, network, devices), Terminal and
+Image Viewer — all ordinary SDK programs.
+
+Hardware: wired networking (Intel PRO/1000) with a TCP/IP stack, USB 3
+(xHCI) with keyboards, mice and flash drives, ATA disks, and Bochs/QEMU/
+VirtualBox displays at any resolution.
 
 **Writing apps:** see [`sdk/README.md`](sdk/README.md) and
 [`documentation/sdk/`](documentation/sdk/getting-started.md). Build with the
@@ -303,7 +308,7 @@ and `exit_program`.
 * **Desktop** (`/system/shell/desktop.rbx`) - wallpaper, desktop icons,
   taskbar and start menu. The taskbar and start menu are modules
   (`taskbar.rbx`, `start_menu.rbx`) the desktop loads into itself.
-* **Apps** (`/system/executables/*.rbx`) - Calculator, Calendar, Clock,
+* **Apps** (`/system/executables/*.rbx`) - Browser, Calculator, Calendar, Clock,
   File Manager, Image Viewer, Settings, System Monitor, Terminal, Text
   Editor. Each is an ordinary SDK program (`userspace/applications/*/main.c`)
   built on the UI toolkit. Starting an app that is already open brings its
@@ -366,6 +371,48 @@ qemu-system-i386 -cdrom build/ritos-v0.8.0.iso -boot d \
 
 ---
 
+## 🌐 Networking
+
+The kernel drives the **Intel PRO/1000 (e1000)** Ethernet card — the card
+QEMU and VirtualBox show by default, also found on many real boards — and
+runs its own network stack (`kernel/net/`): Ethernet, ARP, IPv4, ICMP, UDP,
+DHCP, DNS and TCP. The address comes from DHCP at start-up. Programs open
+TCP connections through the RitOS API (`rt_resolve`, `rt_connect`,
+`rt_send`, `rt_receive`, `rt_close`).
+
+*   **Browser** (`/system/executables/browser.rbx`) is the default web
+    browser: desktop icon, start menu, and the program File Manager and the
+    Terminal open `.html` files and `browse <address>` with. It reads HTTP
+    pages and local files and shows headings, paragraphs, lists, links,
+    quotes, code and tables in the system's light or dark theme. Secure
+    `https://` sites need TLS, which RitOS does not have yet; for those, and
+    for searches typed in the address bar, it uses
+    [FrogFind](http://frogfind.com), which serves any site as simple HTML
+    over plain HTTP.
+*   **Settings → Network** shows the card, the link and the address.
+*   Terminal: `net`, `ping <host>`, `browse <address>`.
+*   Wi-Fi is not supported yet (it needs per-chip drivers, firmware and
+    WPA); virtual machines always show a wired card.
+
+## 🔌 USB
+
+`kernel/usb/` drives **xHCI** (USB 3) controllers, which run every USB
+speed: keyboards and mice (boot keyboards; mice and tablets through their
+HID report descriptors) and flash drives (bulk-only transport, SCSI). A
+plugged-in flash drive with a FAT file system becomes the **Disk** in File
+Manager and the Terminal. Devices can be plugged in and out while RitOS
+runs; **Settings → Devices** (and `devices` in the Terminal) lists them.
+Older UHCI/OHCI/EHCI controllers and USB hubs are not supported yet.
+
+In QEMU:
+```bash
+qemu-system-i386 -cdrom build/ritos-v0.8.0.iso -boot d -m 256 \
+    -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0 \
+    -drive if=none,id=stick,format=raw,file=stick.img -device usb-storage,bus=xhci.0,drive=stick
+```
+
+---
+
 ## 🚀 How to Run the Project
 
 You can run the bootable ISO using the QEMU emulator:
@@ -388,9 +435,15 @@ default for that type), but give it 256 MB to keep many apps open. Then in
     1368×768, 1280×800, 1280×720 and 1024×768 that the video memory holds.
     With the 4 MB some VM types start with, the screen stays at 1280×800 or
     smaller.
-*   **Graphics Controller: VBoxVGA** or **VMSVGA**. RitOS sets the screen
-    size itself through the controller, so it is not limited to the few
-    modes VirtualBox's BIOS offers.
+*   **Graphics Controller: VMSVGA** (the default) or **VBoxVGA**. RitOS sets
+    the screen size itself through the controller, so it is not limited to
+    the few modes VirtualBox's BIOS offers, and **Settings → Display** lists
+    every size the video memory holds.
+*   **Network**: the default **NAT** with **Intel PRO/1000 MT Desktop** works
+    as is; the Browser can reach the internet at once.
+*   **USB**: choose **USB 3.0 (xHCI) Controller** under **Settings → USB**
+    to use USB keyboards, mice and flash drives (pass a flash drive through
+    with the plus button there).
 
 To choose a size yourself, open **Screen size** in the boot menu (press an
 arrow key while the menu counts down) and pick one; on real hardware that

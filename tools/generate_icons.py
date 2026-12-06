@@ -19,6 +19,7 @@ ICONS = [
     ("imgview",   "IMGVIEW",   "ImgViewer", "image_viewer"),
     ("files",     "FILEDLG",   "Files",     "file_dialog"),
     ("recycle",   "RECYCLE",   "Bin",       "recycle_bin"),
+    ("browser",   "BROWSER",   "Browser",   "browser"),
 ]
 
 def main():

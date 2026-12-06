@@ -472,6 +472,9 @@ static const char* resolve_program(const char* name) {
 		{ "Monitor",        "/system/executables/system_monitor.rbx" },
 		{ "Image Viewer",   "/system/executables/image_viewer.rbx" },
 		{ "ImgView",        "/system/executables/image_viewer.rbx" },
+		{ "Browser",        "/system/executables/browser.rbx" },
+		{ "Web Browser",    "/system/executables/browser.rbx" },
+		{ "browser",        "/system/executables/browser.rbx" },
 	};
 	if (!name) return nullptr;
 	if (name[0] == '/') return name;

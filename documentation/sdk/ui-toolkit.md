@@ -89,7 +89,8 @@ ui_list_clear(win, list);
 ```
 
 Icons: `UI_ICON_NONE`, `FOLDER`, `FILE`, `DOCUMENT`, `IMAGE`, `APP`, `DISK`,
-`HOME`, `DESKTOP`, `SETTINGS`, `INFO`, `PALETTE`, `SYSTEM`, `TRASH`. Clicking or the
+`HOME`, `DESKTOP`, `SETTINGS`, `INFO`, `PALETTE`, `SYSTEM`, `TRASH`,
+`NETWORK`, `USB`. Clicking or the
 arrow keys select a row (`UI_EVENT_CHANGE`, `y` = row); a double-click or Enter
 sends `UI_EVENT_SUBMIT`. The mouse wheel and the scroll bar scroll. With
 `UI_STYLE_NAV` a list looks like a navigation pane (settings pages, places).

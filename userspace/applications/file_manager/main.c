@@ -242,6 +242,12 @@ static void open_entry(int i) {
 		return;
 	}
 	if (ends_with(n, ".bmp") || ends_with(n, ".rimg")) { rt_open_with("Image Viewer", path); return; }
+	if (ends_with(n, ".html") || ends_with(n, ".htm")) {
+		char url[200];
+		rt_format(url, sizeof(url), "file://%s", path);
+		rt_open_with("Browser", url);
+		return;
+	}
 	rt_open_with("Text Editor", path);
 }
 
