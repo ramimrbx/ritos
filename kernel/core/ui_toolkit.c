@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <kernel/ui_toolkit.h>
 #include <kernel/debug_log.h>
 #include <kernel/window_server.h>

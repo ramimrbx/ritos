@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef KERNEL_WINDOW_SERVER_H
 #define KERNEL_WINDOW_SERVER_H
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <kernel/x86_cpu.h>
 #include <kernel/interrupts.h>
 #include <kernel/scheduler.h>

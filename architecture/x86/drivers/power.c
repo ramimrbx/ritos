@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <kernel/power.h>
 #include <kernel/input_output.h>
 #include <stdint.h>

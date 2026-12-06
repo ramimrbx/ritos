@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <kernel/fat_filesystem.h>
 #include <kernel/storage.h>
 #include <kernel/string.h>

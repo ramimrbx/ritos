@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <kernel/virtual_memory.h>
 #include <kernel/physical_memory.h>
 #include <kernel/user_layout.h>

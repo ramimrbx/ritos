@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <kernel/storage.h>
 #include <kernel/input_output.h>
 

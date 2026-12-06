@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <kernel/string.h>
 
 /* Word-at-a-time memset/memcpy: framebuffer flushes move megabytes per

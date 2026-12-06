@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /* 
 Declare both Multiboot 1 and Multiboot 2 headers for dual BIOS and UEFI bootloader compatibility.
 */

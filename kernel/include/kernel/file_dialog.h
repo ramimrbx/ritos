@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef KERNEL_FILE_DIALOG_H
 #define KERNEL_FILE_DIALOG_H
 

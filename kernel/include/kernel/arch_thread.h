@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef KERNEL_ARCH_THREAD_H
 #define KERNEL_ARCH_THREAD_H
 

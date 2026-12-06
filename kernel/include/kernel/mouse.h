@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef KERNEL_MOUSE_H
 #define KERNEL_MOUSE_H
 

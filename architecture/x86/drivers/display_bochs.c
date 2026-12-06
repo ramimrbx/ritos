@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Bochs/QEMU display controller (BGA / VBE_DISPI) — page-flip presenter.
  *
@@ -54,6 +55,47 @@ static void dispi_write(uint16_t index, uint16_t value) {
     outw(DISPI_IOPORT_DATA, value);
 }
 
+/* VirtualBox extensions of the same interface */
+#define DISPI_INDEX_VBOX_CFG     0xC
+#define DISPI_CFG_VRAM_SIZE      0x0001
+#define DISPI_ID_VBOX_MIN        0xBE00
+#define DISPI_ID_VBOX_MAX        0xBE04
+
+static int id_known(uint16_t id) {
+    return (id >= DISPI_ID_MIN && id <= DISPI_ID_MAX) ||
+           (id >= DISPI_ID_VBOX_MIN && id <= DISPI_ID_VBOX_MAX);
+}
+
+/*
+ * The ID register holds whatever version the last driver wrote into it
+ * (VirtualBox keeps its own IDs there after its BIOS ran), so asking for
+ * a version and reading it back is the reliable test.
+ */
+static int dispi_present(void) {
+    if (id_known(dispi_read(DISPI_INDEX_ID))) return 1;
+    static const uint16_t versions[] = { 0xB0C5, 0xB0C4, 0xB0C2, 0xB0C0 };
+    for (unsigned i = 0; i < sizeof(versions) / sizeof(versions[0]); i++) {
+        dispi_write(DISPI_INDEX_ID, versions[i]);
+        if (dispi_read(DISPI_INDEX_ID) == versions[i]) return 1;
+    }
+    return 0;
+}
+
+/*
+ * Video memory in bytes, 0 when unknown. Bochs and QEMU report it in 64 KiB
+ * units at index 0xA; VirtualBox uses that index for something else (it
+ * answers 1) and reports the size through its configuration register.
+ */
+static uint32_t dispi_video_memory(void) {
+    uint32_t vram = (uint32_t)dispi_read(DISPI_INDEX_VRAM_64K) * 64u * 1024u;
+    if (vram >= 1024u * 1024u) return vram;
+    outw(DISPI_IOPORT_INDEX, DISPI_INDEX_VBOX_CFG);
+    outw(DISPI_IOPORT_DATA, DISPI_CFG_VRAM_SIZE);
+    uint32_t size = inl(DISPI_IOPORT_DATA);
+    if (size >= 1024u * 1024u && size <= 1024u * 1024u * 1024u) return size;
+    return 0;
+}
+
 /* Strong overrides of the weak hooks in kernel/drivers/framebuffer.c */
 
 int fb_hw_flip_setup(uint64_t phys_addr, int w, int h, int bpp,
@@ -61,13 +103,13 @@ int fb_hw_flip_setup(uint64_t phys_addr, int w, int h, int bpp,
     (void)phys_addr;
     if (bpp != 32 || w <= 0 || h <= 0 || h * 2 > 0xFFFF) return 0;
 
-    uint16_t id = dispi_read(DISPI_INDEX_ID);
-    if (id < DISPI_ID_MIN || id > DISPI_ID_MAX) return 0;
+    if (!dispi_present()) return 0;
 
-    /* Enough VRAM for two full pages? */
-    uint32_t vram = (uint32_t)dispi_read(DISPI_INDEX_VRAM_64K) * 64u * 1024u;
+    /* Enough VRAM for two full pages? (unknown: try, the read-back below
+     * tells whether the controller took it) */
+    uint32_t vram = dispi_video_memory();
     uint32_t page = (uint32_t)w * 4u * (uint32_t)h;
-    if (vram == 0 || vram < page * 2u) return 0;
+    if (vram && vram < page * 2u) return 0;
 
     /* Re-set the current mode with a doubled virtual height. NOCLEARMEM
      * keeps VRAM intact; the first flush repaints everything anyway. */
@@ -104,10 +146,10 @@ static const uint16_t g_sizes[][2] = {
 
 int fb_hw_set_mode(uint32_t want_w, uint32_t want_h, uint32_t* w, uint32_t* h,
                    uint32_t* pitch, uint8_t* bpp) {
+    if (!dispi_present()) return 0;
     uint16_t id = dispi_read(DISPI_INDEX_ID);
-    if (id < DISPI_ID_MIN || id > DISPI_ID_MAX) return 0;
 
-    uint32_t vram = (uint32_t)dispi_read(DISPI_INDEX_VRAM_64K) * 64u * 1024u;
+    uint32_t vram = dispi_video_memory();
     /* The largest mode the controller supports */
     uint16_t enable = dispi_read(DISPI_INDEX_ENABLE);
     dispi_write(DISPI_INDEX_ENABLE, (uint16_t)(enable | DISPI_GETCAPS));
@@ -185,9 +227,8 @@ static uint32_t g_max_w = 0, g_max_h = 0, g_vram = 0;
 
 static void read_limits(void) {
     if (g_max_w) return;
-    uint16_t id = dispi_read(DISPI_INDEX_ID);
-    if (id < DISPI_ID_MIN || id > DISPI_ID_MAX) return;
-    g_vram = (uint32_t)dispi_read(DISPI_INDEX_VRAM_64K) * 64u * 1024u;
+    if (!dispi_present()) return;
+    g_vram = dispi_video_memory();
     uint16_t enable = dispi_read(DISPI_INDEX_ENABLE);
     dispi_write(DISPI_INDEX_ENABLE, (uint16_t)(enable | DISPI_GETCAPS));
     g_max_w = dispi_read(DISPI_INDEX_XRES);

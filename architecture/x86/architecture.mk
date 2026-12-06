@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # ── x86 port (i386 protected mode, BIOS + GRUB multiboot) ─────────────────
 # Every port supplies an architecture.mk like this one. It must define:
 #   CC/CXX/AS/LD     - the toolchain for the target

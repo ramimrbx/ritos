@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Low-level entry points for the x86 port: one small stub per interrupt
  * vector that normalises the stack (every vector gets an error code slot

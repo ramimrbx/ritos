@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
 #ifndef KERNEL_KEYBOARD_H
 #define KERNEL_KEYBOARD_H
 

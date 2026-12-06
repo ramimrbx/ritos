@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <kernel/scheduler.h>
 #include <kernel/file_dialog.h>
 #include <kernel/arch_thread.h>

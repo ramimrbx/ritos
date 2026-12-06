@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <kernel/x86_cpu.h>
 #include <kernel/input_output.h>
 
@@ -14,7 +15,7 @@
 #define PIC2_DATA    0xA1
 #define PIC_EOI      0x20
 
-static void io_wait(void) { outb(0x80, 0); }
+
 
 void pic_init(void) {
 	outb(PIC1_COMMAND, 0x11); io_wait();          /* ICW1: init + ICW4 */

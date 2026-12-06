@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 #include <kernel/framebuffer.h>
 #include <kernel/palette.h>
 #include <kernel/string.h>
