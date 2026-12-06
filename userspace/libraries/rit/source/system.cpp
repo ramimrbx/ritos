@@ -19,6 +19,8 @@
 #include <kernel/syscall.h>
 #include <kernel/ui_toolkit.h>
 #include <kernel/file_dialog.h>
+#include <kernel/net.h>
+#include <kernel/devices.h>
 #include <kernel/string.h>
 
 namespace rit {
@@ -635,6 +637,11 @@ static int api_sysinfo(ritos_sysinfo* out) {
 static void api_fb_draw_line(int x0, int y0, int x1, int y1, int t, uint32_t c) { ::fb_draw_line(x0, y0, x1, y1, t, c); }
 static void api_fb_clear(uint32_t c) { ::fb_clear(c); }
 
+static int api_net_info(ritos_net_info* out) {
+	static_assert(sizeof(ritos_net_info) == sizeof(net_info_t), "net info layouts differ");
+	return net_info(reinterpret_cast<net_info_t*>(out));
+}
+
 static const RitOS_API g_api_table = {
 	.version = RITOS_API_VERSION,
 	.print = api_print,
@@ -751,6 +758,14 @@ static const RitOS_API g_api_table = {
 	.file_dialog = file_dialog_open,
 	.file_dialog_result = file_dialog_result,
 	.file_dialog_reply = file_dialog_reply,
+	.net_info = api_net_info,
+	.net_resolve = net_resolve,
+	.net_connect = net_connect,
+	.net_send = net_send,
+	.net_receive = net_receive,
+	.net_close = net_close,
+	.net_ping = net_ping,
+	.device_list = device_list,
 };
 
 namespace rit {

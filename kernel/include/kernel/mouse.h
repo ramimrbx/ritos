@@ -21,6 +21,9 @@ typedef struct MouseState {
 void mouse_init(void);
 bool mouse_poll(MouseState* state);
 void mouse_discard_pending(void);      /* drop queued pointer events */
+/* USB mice and tablets */
+void mouse_usb_relative(int dx, int dy, uint8_t buttons, int wheel);
+void mouse_usb_absolute(int x, int x_range, int y, int y_range, uint8_t buttons, int wheel);
 
 #ifdef __cplusplus
 }

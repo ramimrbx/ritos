@@ -52,7 +52,7 @@ static int ata_wait_data(void) {
 	return 0;
 }
 
-void storage_initialize(void) {
+void ata_initialize(void) {
 	if (g_probed) return;
 	g_probed = 1;
 	g_model[0] = '\0';
@@ -90,18 +90,18 @@ void storage_initialize(void) {
 	g_present = (g_sector_count > 0);
 }
 
-int storage_present(void) {
-	storage_initialize();
+int ata_present(void) {
+	ata_initialize();
 	return g_present;
 }
 
-const char* storage_model(void) {
-	storage_initialize();
+const char* ata_model(void) {
+	ata_initialize();
 	return g_model;
 }
 
-uint32_t storage_sector_count(void) {
-	storage_initialize();
+uint32_t ata_sector_count(void) {
+	ata_initialize();
 	return g_sector_count;
 }
 
@@ -116,8 +116,8 @@ static int ata_setup_transfer(uint32_t sector, uint32_t count, uint8_t command) 
 	return 1;
 }
 
-int storage_read_sectors(uint32_t sector, uint32_t count, void* buffer) {
-	if (!storage_present() || count == 0 || count > 255) return 0;
+int ata_read_sectors(uint32_t sector, uint32_t count, void* buffer) {
+	if (!ata_present() || count == 0 || count > 255) return 0;
 	if (sector + count > g_sector_count) return 0;
 	if (!ata_setup_transfer(sector, count, ATA_COMMAND_READ_SECTORS)) return 0;
 
@@ -129,8 +129,8 @@ int storage_read_sectors(uint32_t sector, uint32_t count, void* buffer) {
 	return 1;
 }
 
-int storage_write_sectors(uint32_t sector, uint32_t count, const void* buffer) {
-	if (!storage_present() || count == 0 || count > 255) return 0;
+int ata_write_sectors(uint32_t sector, uint32_t count, const void* buffer) {
+	if (!ata_present() || count == 0 || count > 255) return 0;
 	if (sector + count > g_sector_count) return 0;
 	if (!ata_setup_transfer(sector, count, ATA_COMMAND_WRITE_SECTORS)) return 0;
 

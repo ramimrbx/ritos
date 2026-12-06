@@ -79,6 +79,22 @@ void vm_map_device(uint32_t physical, uint32_t size) {
 	}
 }
 
+/* Device registers: like vm_map_device but never cached */
+void vm_map_mmio(uint32_t physical, uint32_t size) {
+	uint32_t start = physical & ~(LARGE_PAGE - 1);
+	uint32_t end   = physical + size;
+	if (end < physical) end = 0xFFFFFFFFu;
+	for (uint32_t a = start; ; a += LARGE_PAGE) {
+		uint32_t index = PDE_INDEX(a);
+		if (index < USER_PDE_FIRST) break;
+		if (index >= USER_PDE_FIRST && index < USER_PDE_END) break;
+		g_kernel_directory[index] = a | PDE_LARGE | PTE_PRESENT | PTE_WRITE |
+		                            0x08u /* write-through */ | 0x10u /* cache off */;
+		invalidate_page(a);
+		if (a + LARGE_PAGE >= end || a + LARGE_PAGE < a) break;
+	}
+}
+
 address_space_t* vm_kernel_space(void) { return &g_kernel_space; }
 address_space_t* vm_active_space(void) { return g_active; }
 

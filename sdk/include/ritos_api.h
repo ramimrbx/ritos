@@ -17,7 +17,7 @@ extern "C" {
  * Every field is one system call: its number is the field's position in
  * the table. Programs normally use the friendly functions in <ritos.h>
  * (the SDK header) instead of the table. */
-#define RITOS_API_VERSION 6
+#define RITOS_API_VERSION 7
 
 /* ── Windows (version 3) ─────────────────────────────────────────────────
  * Every program draws into its own window surface; the system compositor
@@ -244,6 +244,25 @@ typedef struct ritos_display_mode {
 	int height;
 	int scale;            /* 100, 125, 150, 175 or 200 */
 } ritos_display_mode;
+
+/* Network state. IPv4 addresses are kept as on the wire: for a.b.c.d the
+ * bytes in memory are a, b, c, d (see rt_ip_text). */
+typedef struct ritos_net_info {
+	int      present;        /* a supported network card was found */
+	int      link;           /* cable plugged in / link up          */
+	int      configured;     /* has an address from DHCP            */
+	int      wireless;
+	uint8_t  mac[6];
+	uint8_t  reserved[2];
+	uint32_t address, netmask, gateway, dns;
+	char     adapter[48];    /* card name                           */
+	uint32_t sent, received; /* frames                              */
+} ritos_net_info;
+
+/* net_receive results besides a byte count */
+#define RITOS_NET_CLOSED   0     /* the other side finished sending */
+#define RITOS_NET_ERROR   -1
+#define RITOS_NET_TIMEOUT -2
 
 /* Open and Save dialogs */
 #define RITOS_FILE_OPEN 1
@@ -482,6 +501,24 @@ struct RitOS_API {
 	int  (*file_dialog_result)(int id, char* out, int max);
 	/* Used by the file picker itself to answer a request */
 	int  (*file_dialog_reply)(int id, const char* path);
+
+	/* ── v7: networking and devices ── */
+	int  (*net_info)(ritos_net_info* out);
+	/* Name ("example.com" or "10.0.2.2") to an IPv4 address; 0 on success */
+	int  (*net_resolve)(const char* host, uint32_t* address);
+	/* Open a TCP connection; a handle > 0, or -1 */
+	int  (*net_connect)(uint32_t address, int port, int timeout_ms);
+	/* Queue bytes to send; returns how many were taken (all, unless the
+	 * connection broke) */
+	int  (*net_send)(int handle, const void* data, int length);
+	/* Bytes received (> 0), RITOS_NET_CLOSED, _ERROR or _TIMEOUT; a
+	 * negative timeout waits for ever */
+	int  (*net_receive)(int handle, void* out, int max, int timeout_ms);
+	int  (*net_close)(int handle);
+	/* Round trip time in ms, or -1 */
+	int  (*net_ping)(uint32_t address, int timeout_ms);
+	/* The hardware the system found: one "kind|name|detail" line per device */
+	int  (*device_list)(char* out, int max);
 };
 
 /* System font faces (Inter and JetBrains Mono, baked at build time) */

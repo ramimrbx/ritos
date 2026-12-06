@@ -4,6 +4,8 @@
 #include <kernel/framebuffer.h>
 #include <kernel/debug_log.h>
 #include <kernel/interrupts.h>
+#include <kernel/net.h>
+#include <kernel/usb.h>
 #include <kernel/physical_memory.h>
 #include <kernel/virtual_memory.h>
 #include <kernel/scheduler.h>
@@ -312,6 +314,12 @@ void kernel_main(uint32_t magic, void* mbi_ptr) {
     /* 6. Threads: this code becomes the "kernel" thread */
     scheduler_init();
     interrupts_enable();
+
+    /* 7. Devices found on the PCI bus: network cards, USB controllers.
+     * Their registers are mapped now, before any program's address space
+     * is made (every space copies the kernel's mappings). */
+    net_init();
+    usb_init();
 
     debug_log("ritos_init_framework start\n");
     ritos_init_framework();

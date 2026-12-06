@@ -126,6 +126,14 @@ static void handle_scancode(uint8_t sc) {
 	if (c) queue_push((uint8_t)c);
 }
 
+/* USB keyboards send their keys through the same handling */
+void keyboard_inject_scancode(uint8_t scancode) {
+	int flag = irq_save();
+	handle_scancode(scancode);
+	irq_restore(flag);
+	scheduler_notify_input();
+}
+
 static void keyboard_irq(void) {
 	/* Data from the keyboard (not the mouse) waiting in the controller */
 	while ((inb(0x64) & 0x21) == 0x01) {

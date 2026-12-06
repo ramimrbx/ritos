@@ -113,6 +113,9 @@ static void cmd_help(void) {
 	    "  disk                 the attached disk and its file system\n"
 	    "  mount                copy the disk's files into /volumes/disk\n"
 	    "  save <file>          write a file out to the disk\n"
+	    "  net                  network card and address\n"
+	    "  ping <host>          check that a computer answers\n"
+	    "  devices              hardware the system found\n"
 	    "  echo <text>          print text\n"
 	    "  clear                clear the screen\n"
 	    "  exit                 close the terminal\n");
@@ -230,6 +233,59 @@ static void cmd_sysinfo(int full) {
 	out(line);
 }
 
+static void cmd_net(void) {
+	ritos_net_info n;
+	rt_net_info(&n);
+	if (!n.present) { out("net: no supported network card (Intel PRO/1000 cards work)\n"); return; }
+	char a[20], m[20], g[20], d[20], line[256];
+	rt_ip_text(n.address, a, sizeof(a)); rt_ip_text(n.netmask, m, sizeof(m));
+	rt_ip_text(n.gateway, g, sizeof(g)); rt_ip_text(n.dns, d, sizeof(d));
+	rt_format(line, sizeof(line), "adapter  %s\nmac      %02x:%02x:%02x:%02x:%02x:%02x\nlink     %s\n",
+	          n.adapter, n.mac[0], n.mac[1], n.mac[2], n.mac[3], n.mac[4], n.mac[5],
+	          n.link ? "up" : "down (no cable)");
+	out(line);
+	if (!n.configured) { out("address  waiting for DHCP\n"); return; }
+	rt_format(line, sizeof(line), "address  %s\nnetmask  %s\ngateway  %s\ndns      %s\nframes   %u sent, %u received\n",
+	          a, m, g, d, n.sent, n.received);
+	out(line);
+}
+
+static void cmd_ping(const char* host) {
+	if (!host) { out("ping: which host?\n"); return; }
+	uint32_t ip;
+	if (rt_resolve(host, &ip) != 0) { outf("ping: cannot find %s\n", host, 0); return; }
+	char a[20], line[128];
+	rt_ip_text(ip, a, sizeof(a));
+	for (int i = 0; i < 4; i++) {
+		int ms = rt_ping(ip, 2000);
+		if (ms < 0) rt_format(line, sizeof(line), "%s: no answer\n", a);
+		else rt_format(line, sizeof(line), "reply from %s: %d ms\n", a, ms);
+		out(line);
+		if (i < 3) rt_sleep_ms(500);
+	}
+}
+
+static void cmd_devices(void) {
+	char* list = (char*)malloc(8192);
+	if (!list) return;
+	rt_devices(list, 8192);
+	char* line = list;
+	while (*line) {
+		char* end = strchr(line, '\n');
+		if (end) *end = '\0';
+		char* name = strchr(line, '|');
+		char* detail = name ? strchr(name + 1, '|') : 0;
+		if (name) *name++ = '\0';
+		if (detail) *detail++ = '\0';
+		char text[200];
+		rt_format(text, sizeof(text), "  %-9s %s%s%s\n", line, name ? name : "", detail && *detail ? " - " : "", detail ? detail : "");
+		out(text);
+		if (!end) break;
+		line = end + 1;
+	}
+	free(list);
+}
+
 static void run_command(char* line) {
 	while (*line == ' ') line++;
 	size_t l = strlen(line);
@@ -305,6 +361,9 @@ static void run_command(char* line) {
 		resolve(arg, path, sizeof(path));
 		out(ritos->storage_export(path) ? "saved to the disk\n" : "save: could not write it to the disk\n");
 	}
+	else if (!strcmp(line, "net") || !strcmp(line, "ifconfig") || !strcmp(line, "ipconfig")) cmd_net();
+	else if (!strcmp(line, "ping")) cmd_ping(arg);
+	else if (!strcmp(line, "devices") || !strcmp(line, "lspci") || !strcmp(line, "lsusb")) cmd_devices();
 	else if (!strcmp(line, "exit")) rt_exit(0);
 	else {
 		/* A program by name? */

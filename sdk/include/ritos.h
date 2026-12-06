@@ -252,6 +252,28 @@ static inline int ui_save_dialog(int win, const char* title, const char* folder,
 }
 static inline int rt_file_dialog_result(int id, char* out, int max) { return ritos->file_dialog_result(id, out, max); }
 
+/* ── Network (API v7) ────────────────────────────────────────────────── */
+
+/* Card, cable and address (see ritos_net_info) */
+static inline int rt_net_info(ritos_net_info* out) { return ritos->net_info(out); }
+/* "example.com" or "10.0.2.2" to an address; 0 on success */
+static inline int rt_resolve(const char* host, uint32_t* address) { return ritos->net_resolve(host, address); }
+/* TCP connection: a handle > 0, or -1 */
+static inline int rt_connect(uint32_t address, int port, int timeout_ms) { return ritos->net_connect(address, port, timeout_ms); }
+static inline int rt_send(int handle, const void* data, int length) { return ritos->net_send(handle, data, length); }
+/* Bytes, or RITOS_NET_CLOSED / RITOS_NET_ERROR / RITOS_NET_TIMEOUT */
+static inline int rt_receive(int handle, void* out, int max, int timeout_ms) { return ritos->net_receive(handle, out, max, timeout_ms); }
+static inline int rt_close(int handle) { return ritos->net_close(handle); }
+/* Round trip in ms, or -1 */
+static inline int rt_ping(uint32_t address, int timeout_ms) { return ritos->net_ping(address, timeout_ms); }
+/* "a.b.c.d" */
+static inline void rt_ip_text(uint32_t address, char* out, int max) {
+	const uint8_t* b = (const uint8_t*)&address;
+	rt_format(out, max, "%d.%d.%d.%d", b[0], b[1], b[2], b[3]);
+}
+/* Hardware found: "kind|name|detail" lines */
+static inline int rt_devices(char* out, int max) { return ritos->device_list(out, max); }
+
 /* ── Wallpapers ───────────────────────────────────────────────────────── */
 
 static inline int  rt_wallpaper_count(void)     { return ritos->wallpaper_count(); }

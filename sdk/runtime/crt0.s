@@ -23,7 +23,7 @@ ritos_entry:
 .global ritos_syscall_stubs
 ritos_syscall_stubs:
 .set slot, 0
-.rept 128
+.rept 256
 	.align 16
 	pushl %ebx
 	movl $slot, %eax

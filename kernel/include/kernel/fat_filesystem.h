@@ -21,6 +21,8 @@ int fat_volume_description(char* out, int out_max);
 
 /* 1 if a FAT volume is mounted and operable */
 int fat_volume_ready(void);
+/* The disk changed: look at it again on next use */
+void fat_forget_volume(void);
 
 /* Call the callback once per file in the root directory.
  * Returns the number of files, or -1 if no volume. */

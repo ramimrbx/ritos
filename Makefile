@@ -108,7 +108,7 @@ $(PICTURE_FILES) &: tools/generate_pictures.py $(wildcard assets/sources/wallpap
 	python3 tools/generate_pictures.py
 
 # Kernel files: portable core + the port's drivers
-C_SOURCES = $(wildcard kernel/core/*.c kernel/drivers/*.c kernel/library/*.c) \
+C_SOURCES = $(wildcard kernel/core/*.c kernel/drivers/*.c kernel/library/*.c kernel/net/*.c kernel/usb/*.c) \
             $(ARCH_C_SOURCES)
 KERNEL_CPP_SOURCES = userspace/runtime/runtime_support.cpp \
                      userspace/runtime/system_startup.cpp \

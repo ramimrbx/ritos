@@ -172,6 +172,12 @@ static void fat_probe(void) {
 	}
 }
 
+void fat_forget_volume(void) {
+	g_volume.probed = 0;
+	g_volume.ready = 0;
+	g_fat_sector_loaded = 0xFFFFFFFF;
+}
+
 int fat_volume_ready(void) {
 	fat_probe();
 	return g_volume.ready;

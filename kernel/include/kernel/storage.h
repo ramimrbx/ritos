@@ -32,6 +32,19 @@ uint32_t storage_sector_count(void);
 int storage_read_sectors(uint32_t sector, uint32_t count, void* buffer);
 int storage_write_sectors(uint32_t sector, uint32_t count, const void* buffer);
 
+/* The disk changed (a flash drive was plugged in or out) */
+void storage_changed(void);
+/* 1 when the disk in use is a USB drive */
+int  storage_is_usb(void);
+
+/* The ATA disk behind the functions above when no USB drive is in */
+void        ata_initialize(void);
+int         ata_present(void);
+const char* ata_model(void);
+uint32_t    ata_sector_count(void);
+int         ata_read_sectors(uint32_t sector, uint32_t count, void* buffer);
+int         ata_write_sectors(uint32_t sector, uint32_t count, const void* buffer);
+
 #ifdef __cplusplus
 }
 #endif

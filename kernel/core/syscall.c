@@ -161,6 +161,34 @@ static uint32_t checked_display_get(uint32_t out) {
 	return (uint32_t)g_kernel_api->display_get((ritos_display_mode*)out);
 }
 
+static uint32_t checked_net_info(uint32_t out) {
+	NEED_WRITABLE(out, sizeof(ritos_net_info));
+	return (uint32_t)g_kernel_api->net_info((ritos_net_info*)out);
+}
+
+static uint32_t checked_net_resolve(uint32_t host, uint32_t address) {
+	NEED_WRITABLE(address, 4);
+	return (uint32_t)g_kernel_api->net_resolve((const char*)host, (uint32_t*)address);
+}
+
+static uint32_t checked_net_send(uint32_t handle, uint32_t data, uint32_t length) {
+	if ((int)length <= 0) return 0;
+	NEED_READABLE(data, length);
+	return (uint32_t)g_kernel_api->net_send((int)handle, (const void*)data, (int)length);
+}
+
+static uint32_t checked_net_receive(uint32_t handle, uint32_t out, uint32_t max, uint32_t timeout) {
+	if ((int)max <= 0) return (uint32_t)-1;
+	NEED_WRITABLE(out, max);
+	return (uint32_t)g_kernel_api->net_receive((int)handle, (void*)out, (int)max, (int)timeout);
+}
+
+static uint32_t checked_device_list(uint32_t out, uint32_t max) {
+	if ((int)max <= 0 || max > 65536) return 0;
+	NEED_WRITABLE(out, max);
+	return (uint32_t)g_kernel_api->device_list((char*)out, (int)max);
+}
+
 static uint32_t checked_file_dialog_result(uint32_t id, uint32_t out, uint32_t max) {
 	if ((int)max <= 0) return 0;
 	if (max > 4096) max = 4096;
@@ -300,7 +328,11 @@ static void setup_pointer_args(void) {
 	pointer_arg(API_SLOT(file_dialog), 2); pointer_arg(API_SLOT(file_dialog), 3);
 	pointer_arg(API_SLOT(file_dialog), 4);
 	pointer_arg(API_SLOT(file_dialog_reply), 1);
+	pointer_arg(API_SLOT(net_resolve), 0);
 }
+
+_Static_assert(sizeof(struct RitOS_API) / sizeof(void*) <= SYSCALL_API_SLOTS,
+               "the RitOS API has more functions than system call slots");
 
 void syscall_init(const void* kernel_api) {
 	g_kernel_api = (const struct RitOS_API*)kernel_api;
@@ -333,6 +365,11 @@ void syscall_init(const void* kernel_api) {
 	g_dispatch[API_SLOT(display_modes)]       = (void*)checked_display_modes;
 	g_dispatch[API_SLOT(display_get)]         = (void*)checked_display_get;
 	g_dispatch[API_SLOT(file_dialog_result)]  = (void*)checked_file_dialog_result;
+	g_dispatch[API_SLOT(net_info)]            = (void*)checked_net_info;
+	g_dispatch[API_SLOT(net_resolve)]         = (void*)checked_net_resolve;
+	g_dispatch[API_SLOT(net_send)]            = (void*)checked_net_send;
+	g_dispatch[API_SLOT(net_receive)]         = (void*)checked_net_receive;
+	g_dispatch[API_SLOT(device_list)]         = (void*)checked_device_list;
 	/* ... read structures or pixel blocks of a known size ... */
 	g_dispatch[API_SLOT(ui_set_image)]        = (void*)checked_ui_set_image;
 	g_dispatch[API_SLOT(ui_menu)]             = (void*)checked_ui_menu;

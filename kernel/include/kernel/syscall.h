@@ -21,7 +21,7 @@
 extern "C" {
 #endif
 
-#define SYSCALL_API_SLOTS     128
+#define SYSCALL_API_SLOTS     256
 #define SYSCALL_NATIVE_BASE   0x100
 #define SYSCALL_EXIT          (SYSCALL_NATIVE_BASE + 0)   /* (code)          */
 #define SYSCALL_HEAP_END      (SYSCALL_NATIVE_BASE + 1)   /* (new_end) -> end */

@@ -20,6 +20,9 @@ void vm_init(uint32_t identity_top);
 /* Map device memory (e.g. a framebuffer) kernel-only in every space. */
 void vm_map_device(uint32_t physical, uint32_t size);
 
+/* Map device registers (identity, kernel only, uncached) */
+void vm_map_mmio(uint32_t physical, uint32_t size);
+
 address_space_t* vm_kernel_space(void);
 address_space_t* vm_active_space(void);
 address_space_t* vm_space_create(void);

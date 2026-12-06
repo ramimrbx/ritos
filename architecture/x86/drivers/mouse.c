@@ -142,6 +142,42 @@ static void handle_byte(uint8_t data) {
 	record_event(wheel);
 }
 
+static void clamp_position(void) {
+	int max_x = fb_is_available() ? fb_get_width()  : 1024;
+	int max_y = fb_is_available() ? fb_get_height() : 768;
+	if (g_mouse_pixel_x < 0) g_mouse_pixel_x = 0;
+	if (g_mouse_pixel_x >= max_x) g_mouse_pixel_x = max_x - 1;
+	if (g_mouse_pixel_y < 0) g_mouse_pixel_y = 0;
+	if (g_mouse_pixel_y >= max_y) g_mouse_pixel_y = max_y - 1;
+}
+
+/* USB mice: movement in pixels, y down */
+void mouse_usb_relative(int dx, int dy, uint8_t buttons, int wheel) {
+	int flag = irq_save();
+	g_mouse_pixel_x += dx;
+	g_mouse_pixel_y += dy;
+	clamp_position();
+	g_mouse_buttons = buttons & 7;
+	record_event(wheel);
+	irq_restore(flag);
+	scheduler_notify_input();
+}
+
+/* USB tablets (virtual machines): a position within 0..range */
+void mouse_usb_absolute(int x, int x_range, int y, int y_range, uint8_t buttons, int wheel) {
+	int max_x = fb_is_available() ? fb_get_width()  : 1024;
+	int max_y = fb_is_available() ? fb_get_height() : 768;
+	if (x_range <= 0 || y_range <= 0) return;
+	int flag = irq_save();
+	g_mouse_pixel_x = (int)((uint32_t)x * (uint32_t)(max_x - 1) / (uint32_t)x_range);
+	g_mouse_pixel_y = (int)((uint32_t)y * (uint32_t)(max_y - 1) / (uint32_t)y_range);
+	clamp_position();
+	g_mouse_buttons = buttons & 7;
+	record_event(wheel);
+	irq_restore(flag);
+	scheduler_notify_input();
+}
+
 static void mouse_irq(void) {
 	while ((inb(0x64) & 0x21) == 0x21) {
 		handle_byte(inb(0x60));
