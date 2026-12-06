@@ -309,6 +309,12 @@ and `exit_program`.
   built on the UI toolkit. Starting an app that is already open brings its
   window to the front; File Manager opens text files in Text Editor and
   pictures in Image Viewer by passing them as the program's argument.
+* **Open and Save dialogs** (`/system/executables/file_dialog.rbx`) - the
+  system file picker. Text Editor and Image Viewer ask for files through it;
+  Save keeps writing to the same file, Save As asks again.
+* **Recycle Bin** - deleting in File Manager moves files to
+  `/users/ramim/.recycle/`, shown as Recycle Bin (desktop icon and the
+  places list), where they can be restored, deleted permanently or emptied.
 * **Examples** (`/apps`) - `hello` and `sketch` from `sdk/examples`.
 
 ---
@@ -405,7 +411,7 @@ QEMU's default display (`-vga std`) works the same way.
 Once the system boots, you will see a GRUB bootloader menu. Press **Enter** to boot RitOS. After the boot sequence loads, the C++ GUI desktop will launch:
 
 *   **Mouse Interaction**: Click a desktop icon to start an application. Drag a title bar to move its window, double-click it to maximize. The title bar buttons minimize, maximize/restore and close. Taskbar buttons bring a window to the front or minimize it.
-*   **Keyboard**: the Windows key opens the start menu. Inside an app, Tab moves between controls; on the desktop, Tab brings the next window to the front. Text fields support Shift+arrows, Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V; Text Editor saves with Ctrl+S.
+*   **Keyboard**: the Windows key opens the start menu. Inside an app, Tab moves between controls; on the desktop, Tab brings the next window to the front. Text fields support Shift+arrows, Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V; Text Editor has Ctrl+N, Ctrl+O and Ctrl+S.
 *   **Quick settings**: the sliders button next to the clock opens dark mode, display and personalization shortcuts.
 *   **Display**: Settings → Display changes the screen resolution and the scale (100–200%) while running.
 *   **Right-click**: on the desktop, a title bar, a taskbar button or a file in File Manager for a menu.

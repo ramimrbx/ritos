@@ -246,6 +246,33 @@ typedef struct ritos_display_mode {
 } ritos_display_mode;
 ```
 
+## Open and Save dialogs
+
+| Function | Description |
+|---|---|
+| `int ui_open_dialog(int win, const char* title, const char* folder)` | ask the user for a file to open |
+| `int ui_save_dialog(int win, const char* title, const char* folder, const char* name)` | ask where to save; `name` is the suggested file name |
+| `int rt_file_dialog_result(int id, char* out, int max)` | read the chosen path (up to `RITOS_PATH_MAX` bytes) |
+
+Both return an id at once (or -1) and do not block. The system shows its own
+picker, the same one every app uses: places, folders, a file name box and
+New folder; Save asks before replacing a file. When the user is done the
+window gets `UI_EVENT_FILE` with `x` = the id and `y` = 1 when a file was
+chosen (0 when the user cancelled). Then `rt_file_dialog_result` gives the
+full path:
+
+```c
+int saving = ui_save_dialog(win, "Save As", "/users/ramim/documents/", "Untitled.txt");
+...
+if (e.type == UI_EVENT_FILE && e.x == saving && e.y) {
+    char path[RITOS_PATH_MAX];
+    if (rt_file_dialog_result(saving, path, sizeof(path)) > 0) write_to(path);
+}
+```
+
+The usual pattern: Save writes to the file the document came from and only
+shows the dialog for a new document; Save As always shows it.
+
 ## The interface table
 
 `<ritos.h>` is a thin layer over `const struct RitOS_API* ritos`, the table

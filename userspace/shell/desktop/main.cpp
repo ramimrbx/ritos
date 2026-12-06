@@ -40,6 +40,7 @@ extern "C" void* memset(void* buffer, int value, size_t size);
 struct Shortcut {
     char label[24];
     char target[64];
+    char argument[96];      /* "arg=" line: what the program should open */
     const uint32_t* icon;   /* points at the icon inside the .rbx in VFS */
 };
 static Shortcut g_shortcuts[MAX_SHORTCUTS];
@@ -90,7 +91,32 @@ static void load_shortcuts() {
         }
         sc.target[ti] = '\0';
 
-        sc.icon = rbx_icon(sc.target);
+        /* Further lines: "arg=<argument>" and "icon=<64x64 ARGB file>" */
+        sc.argument[0] = '\0';
+        const uint32_t* own_icon = nullptr;
+        int at = ti;
+        while (at < clen) {
+            while (at < clen && (c[at] == '\n' || c[at] == '\r')) at++;
+            int start = at;
+            while (at < clen && c[at] != '\n' && c[at] != '\r') at++;
+            int len = at - start;
+            if (len > 4 && c[start] == 'a' && c[start+1] == 'r' && c[start+2] == 'g' && c[start+3] == '=') {
+                int n = 0;
+                for (int k = start + 4; k < at && n < 95; k++) sc.argument[n++] = c[k];
+                sc.argument[n] = '\0';
+            } else if (len > 5 && c[start] == 'i' && c[start+1] == 'c' && c[start+2] == 'o' &&
+                       c[start+3] == 'n' && c[start+4] == '=') {
+                char path[96];
+                int n = 0;
+                for (int k = start + 5; k < at && n < 95; k++) path[n++] = c[k];
+                path[n] = '\0';
+                int ilen = 0;
+                const char* data = g_api->vfs_read_file(path, &ilen);
+                if (data && ilen == (int)RBX_ICON_BYTES) own_icon = (const uint32_t*)data;
+            }
+        }
+
+        sc.icon = own_icon ? own_icon : rbx_icon(sc.target);
         g_shortcut_count++;
     }
 }
@@ -670,7 +696,19 @@ static void background_event(const ritos_event& ev) {
         if (ev.key & 2) { desktop_menu(ev.x, ev.y); break; }
         if (!(ev.key & 1)) break;
         int i = icon_at(ev.x, ev.y);
-        if (i >= 0) g_api->spawn(g_shortcuts[i].target);
+        /* A double click starts a program once */
+        static int last_icon = -1;
+        static uint32_t last_time = 0;
+        uint32_t now = g_api->uptime_ms();
+        if (i >= 0 && i == last_icon && now - last_time < 700) break;
+        last_icon = i;
+        last_time = now;
+        if (i >= 0) {
+            if (g_shortcuts[i].argument[0] && g_api->version >= 4)
+                g_api->spawn_with(g_shortcuts[i].target, g_shortcuts[i].argument);
+            else
+                g_api->spawn(g_shortcuts[i].target);
+        }
         break;
     }
     }

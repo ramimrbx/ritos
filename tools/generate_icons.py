@@ -16,6 +16,8 @@ ICONS = [
     ("settings",  "SETTINGS",  "Settings",  "settings"),
     ("terminal",  "TERMINAL",  "Terminal",  "terminal"),
     ("imgview",   "IMGVIEW",   "ImgViewer", "image_viewer"),
+    ("files",     "FILEDLG",   "Files",     "file_dialog"),
+    ("recycle",   "RECYCLE",   "Bin",       "recycle_bin"),
 ]
 
 def main():

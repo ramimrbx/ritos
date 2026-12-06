@@ -236,6 +236,21 @@ static inline int rt_display_modes(ritos_display_mode* out, int max) { return ri
 static inline int rt_display(ritos_display_mode* out) { return ritos->display_get(out); }
 static inline int rt_set_display(int width, int height, int scale) { return ritos->display_set(width, height, scale); }
 
+/* ── Open and Save dialogs (API version 6) ───────────────────────────── */
+
+/* Shows the system's file picker. The answer arrives as UI_EVENT_FILE:
+ * e.x is the id returned here, e.y is 1 when a file was chosen (then read
+ * the path with rt_file_dialog_result) and 0 when the user cancelled.
+ * folder: where the picker starts (0: Documents); name: the suggested
+ * file name for Save (0: none). */
+static inline int ui_open_dialog(int win, const char* title, const char* folder) {
+	return ritos->file_dialog(win, RITOS_FILE_OPEN, title, folder, 0);
+}
+static inline int ui_save_dialog(int win, const char* title, const char* folder, const char* name) {
+	return ritos->file_dialog(win, RITOS_FILE_SAVE, title, folder, name);
+}
+static inline int rt_file_dialog_result(int id, char* out, int max) { return ritos->file_dialog_result(id, out, max); }
+
 /* ── Wallpapers ───────────────────────────────────────────────────────── */
 
 static inline int  rt_wallpaper_count(void)     { return ritos->wallpaper_count(); }

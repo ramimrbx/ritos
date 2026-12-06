@@ -160,6 +160,13 @@ static uint32_t checked_display_get(uint32_t out) {
 	return (uint32_t)g_kernel_api->display_get((ritos_display_mode*)out);
 }
 
+static uint32_t checked_file_dialog_result(uint32_t id, uint32_t out, uint32_t max) {
+	if ((int)max <= 0) return 0;
+	if (max > 4096) max = 4096;
+	NEED_WRITABLE(out, max);
+	return (uint32_t)g_kernel_api->file_dialog_result((int)id, (char*)out, (int)max);
+}
+
 static uint32_t checked_ui_set_image(uint32_t window, uint32_t control, uint32_t argb,
                                      uint32_t w, uint32_t h) {
 	if (argb) {
@@ -289,6 +296,9 @@ static void setup_pointer_args(void) {
 	pointer_arg(API_SLOT(ui_dialog), 1); pointer_arg(API_SLOT(ui_dialog), 2);
 	pointer_arg(API_SLOT(ui_dialog), 3);
 	pointer_arg(API_SLOT(spawn_with), 0); pointer_arg(API_SLOT(spawn_with), 1);
+	pointer_arg(API_SLOT(file_dialog), 2); pointer_arg(API_SLOT(file_dialog), 3);
+	pointer_arg(API_SLOT(file_dialog), 4);
+	pointer_arg(API_SLOT(file_dialog_reply), 1);
 }
 
 void syscall_init(const void* kernel_api) {
@@ -321,6 +331,7 @@ void syscall_init(const void* kernel_api) {
 	g_dispatch[API_SLOT(clipboard_get)]       = (void*)checked_clipboard_get;
 	g_dispatch[API_SLOT(display_modes)]       = (void*)checked_display_modes;
 	g_dispatch[API_SLOT(display_get)]         = (void*)checked_display_get;
+	g_dispatch[API_SLOT(file_dialog_result)]  = (void*)checked_file_dialog_result;
 	/* ... read structures or pixel blocks of a known size ... */
 	g_dispatch[API_SLOT(ui_set_image)]        = (void*)checked_ui_set_image;
 	g_dispatch[API_SLOT(ui_menu)]             = (void*)checked_ui_menu;

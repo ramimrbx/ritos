@@ -152,7 +152,7 @@ int main(void) {
 	ui_anchor(g_win, stage, UI_ANCHOR_ALL);
 	g_image = ui_image(g_win, 12, 12, W - 24, H - 80);
 	ui_anchor(g_win, g_image, UI_ANCHOR_ALL);
-	g_empty = ui_label(g_win, 40, (H - 56) / 2 - 12, W - 80, 24, "Open a picture from File Manager, or press Pictures.");
+	g_empty = ui_label(g_win, 40, (H - 56) / 2 - 12, W - 80, 24, "Open a picture from File Manager, or press Open.");
 	ui_style(g_win, g_empty, UI_ALIGN_CENTER);
 	ui_set(g_win, g_empty, UI_PROP_COLOR, (int)0xFFB8BCC4u);
 	ui_anchor(g_win, g_empty, UI_ANCHOR_LEFT | UI_ANCHOR_RIGHT | UI_ANCHOR_TOP);
@@ -165,7 +165,8 @@ int main(void) {
 	ui_style(g_win, g_info, UI_TEXT_CAPTION | UI_TEXT_SECONDARY);
 	ui_anchor(g_win, g_info, UI_ANCHOR_LEFT | UI_ANCHOR_BOTTOM);
 
-	int pictures = ui_button(g_win, W - 316, y, 96, 34, "Pictures");
+	int pictures = ui_button(g_win, W - 316, y, 96, 34, "Open");
+	int open_request = -1;
 	g_prev = ui_button(g_win, W - 212, y, 44, 34, "←");
 	g_next = ui_button(g_win, W - 164, y, 44, 34, "→");
 	g_fit = ui_button(g_win, W - 112, y, 96, 34, "Fill");
@@ -184,7 +185,18 @@ int main(void) {
 			if (e.x == g_prev) step(-1);
 			else if (e.x == g_next) step(1);
 			else if (e.x == g_fit) set_fit(!g_cover);
-			else if (e.x == pictures) rt_open_with("File Manager", PICTURES);
+			else if (e.x == pictures) {
+				char folder[NAME_SIZE];
+				rt_copy(folder, g_path[0] ? g_path : PICTURES, sizeof(folder));
+				char* slash = strrchr(folder, '/');
+				if (slash && g_path[0]) slash[1] = '\0';
+				open_request = ui_open_dialog(g_win, "Open picture", folder);
+			}
+		}
+		if (e.type == UI_EVENT_FILE && e.x == open_request) {
+			char path[NAME_SIZE];
+			open_request = -1;
+			if (e.y && rt_file_dialog_result(e.x, path, sizeof(path)) > 0) open_picture(path);
 		}
 		if (e.type == RITOS_EVENT_KEY) {
 			if (e.key == RITOS_KEY_LEFT) step(-1);

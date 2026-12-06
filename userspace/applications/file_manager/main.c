@@ -3,6 +3,11 @@
  *
  * The file system keeps full paths; folders are the paths' prefixes, so a
  * new folder is made by keeping an empty ".folder" file inside it.
+ *
+ * Deleting moves things into the Recycle Bin (a hidden folder in the
+ * user's home). For each item there, a small file in its ".info" folder
+ * remembers where it came from, so it can be put back. Names starting
+ * with a dot are hidden.
  */
 #include <ritos.h>
 
@@ -18,6 +23,8 @@
 #endif
 #define HOME "/users/" RITOS_USER_NAME "/"
 #define FOLDER_MARK ".folder"
+#define RECYCLE HOME ".recycle/"
+#define RECYCLE_INFO RECYCLE ".info/"
 
 typedef struct {
 	char name[NAME_SIZE];
@@ -34,6 +41,7 @@ static const struct { const char* name; const char* path; int icon; } g_places[]
 	{ "Disk",      "/volumes/disk/",     UI_ICON_DISK },
 	{ "System",    "/system/",           UI_ICON_SYSTEM },
 	{ "Everything", "/",                 UI_ICON_FOLDER },
+	{ "Recycle Bin", RECYCLE,            UI_ICON_TRASH },
 };
 #define PLACES ((int)(sizeof(g_places) / sizeof(g_places[0])))
 
@@ -46,6 +54,10 @@ static entry_t g_entries[MAX_ENTRIES];
 static int g_count = 0;
 static char* g_names;                /* MAX_FILES x NAME_SIZE */
 static int   g_delete_dialog = -1;
+static int   g_empty_dialog = -1;
+static int   g_restore, g_empty;           /* Recycle Bin buttons */
+
+static int in_bin(void) { return !strcmp(g_dir, RECYCLE); }
 
 /* Extension check, ignoring case (disk files are often upper case) */
 static int ends_with(const char* s, const char* tail) {
@@ -105,10 +117,11 @@ static void load_dir(void) {
 			memcpy(e.name, rest, (size_t)len);
 			e.folder = 1;
 		} else {
-			if (!strcmp(rest, FOLDER_MARK) || !rest[0]) continue;
+			if (!rest[0]) continue;
 			rt_copy(e.name, rest, sizeof(e.name));
 			e.size = rt_file_size(g_names + i * NAME_SIZE);
 		}
+		if (e.name[0] == '.') continue;                  /* hidden */
 		int dup = 0;
 		for (int k = 0; k < g_count; k++)
 			if (g_entries[k].folder == e.folder && !strcmp(g_entries[k].name, e.name)) { dup = 1; break; }
@@ -123,6 +136,18 @@ static void load_dir(void) {
 static void update_buttons(void) {
 	int sel = ui_value(g_win, g_list);
 	int has = sel >= 0 && sel < g_count;
+	int bin = in_bin();
+	ui_show(g_win, g_name, !bin);
+	ui_show(g_win, g_new_file, !bin);
+	ui_show(g_win, g_new_folder, !bin);
+	ui_show(g_win, g_rename, !bin);
+	ui_show(g_win, g_restore, bin);
+	ui_show(g_win, g_empty, bin);
+	ui_enable(g_win, g_restore, bin && has);
+	ui_enable(g_win, g_empty, bin && g_count > 0);
+	ui_set_text(g_win, g_delete, bin ? "Delete permanently" : "Delete");
+	ui_set(g_win, g_delete, UI_PROP_WIDTH, bin ? 150 : 76);
+	ui_set(g_win, g_delete, UI_PROP_X, bin ? 116 : 492);
 	ui_enable(g_win, g_rename, has);
 	ui_enable(g_win, g_delete, has);
 	ui_enable(g_win, g_export, has && !g_entries[sel].folder);
@@ -135,14 +160,27 @@ static void show_dir(void) {
 	ui_list_clear(g_win, g_list);
 	int files = 0, folders = 0;
 	for (int i = 0; i < g_count; i++) {
-		char detail[32];
-		if (g_entries[i].folder) { rt_copy(detail, "Folder", sizeof(detail)); folders++; }
+		char detail[NAME_SIZE + 8];
+		if (in_bin()) {
+			/* where it came from */
+			char info[NAME_SIZE * 2], from[NAME_SIZE];
+			rt_format(info, sizeof(info), "%s%s", RECYCLE_INFO, g_entries[i].name);
+			if (rt_file_read(info, from, sizeof(from)) > 0) {
+				char* slash = strrchr(from, '/');
+				if (slash && slash[1] == '\0' && slash > from) { *slash = '\0'; slash = strrchr(from, '/'); }
+				if (slash) slash[1] = '\0';
+				rt_format(detail, sizeof(detail), "from %s", from);
+			} else {
+				rt_copy(detail, g_entries[i].folder ? "Folder" : "File", sizeof(detail));
+			}
+			if (g_entries[i].folder) folders++; else files++;
+		} else if (g_entries[i].folder) { rt_copy(detail, "Folder", sizeof(detail)); folders++; }
 		else { format_size(g_entries[i].size, detail, sizeof(detail)); files++; }
 		ui_list_add(g_win, g_list, g_entries[i].name, detail, icon_for(&g_entries[i]));
 	}
-	ui_set_text(g_win, g_location, g_dir);
+	ui_set_text(g_win, g_location, in_bin() ? "Recycle Bin" : g_dir);
 	char text[64];
-	if (!g_count) rt_copy(text, "This folder is empty", sizeof(text));
+	if (!g_count) rt_copy(text, in_bin() ? "The Recycle Bin is empty" : "This folder is empty", sizeof(text));
 	else rt_format(text, sizeof(text), "%d folder%s, %d file%s", folders, folders == 1 ? "" : "s",
 	               files, files == 1 ? "" : "s");
 	ui_set_text(g_win, g_status, text);
@@ -154,7 +192,8 @@ static void show_dir(void) {
 	size_t l = strlen(copy);
 	if (l > 1) copy[l - 1] = '\0';
 	const char* name = strrchr(copy, '/');
-	rt_format(title, sizeof(title), "%s - File Manager", (name && name[1]) ? name + 1 : "Everything");
+	rt_format(title, sizeof(title), "%s - File Manager",
+	          in_bin() ? "Recycle Bin" : (name && name[1]) ? name + 1 : "Everything");
 	ui_set_text(g_win, 0, title);
 
 	int place = -1;
@@ -187,6 +226,10 @@ static void go_up(void) {
 
 static void open_entry(int i) {
 	if (i < 0 || i >= g_count) return;
+	if (in_bin()) {
+		ui_dialog(g_win, "Recycle Bin", "Restore it first to open it.", "OK");
+		return;
+	}
 	char path[NAME_SIZE * 2];
 	path_of(&g_entries[i], path, sizeof(path));
 	const char* n = g_entries[i].name;
@@ -260,27 +303,117 @@ static void rename_selected(void) {
 	select_name(name);
 }
 
+/* Every path under a folder (prefix ends in /), or the one file */
+static void move_tree(const char* from, const char* to, int folder) {
+	if (!folder) { rt_file_rename(from, to); return; }
+	size_t fl = strlen(from);
+	int n = rt_file_list(from, g_names, NAME_SIZE, MAX_FILES);
+	for (int k = 0; k < n; k++) {
+		char dest[NAME_SIZE * 2];
+		rt_format(dest, sizeof(dest), "%s%s", to, g_names + k * NAME_SIZE + fl);
+		rt_file_rename(g_names + k * NAME_SIZE, dest);
+	}
+}
+
+static void delete_tree(const char* path, int folder) {
+	if (!folder) { rt_file_delete(path); return; }
+	int n = rt_file_list(path, g_names, NAME_SIZE, MAX_FILES);
+	for (int k = 0; k < n; k++) rt_file_delete(g_names + k * NAME_SIZE);
+}
+
+static int exists_any(const char* path) {
+	char probe[NAME_SIZE], dir[NAME_SIZE * 2 + 2];
+	rt_format(dir, sizeof(dir), "%s/", path);
+	return rt_file_exists(path) || rt_file_list(dir, probe, sizeof(probe), 1) > 0;
+}
+
+/* A name not yet used in a folder: "name", "name (2)", ... */
+static void free_name(const char* folder, const char* name, char* out, int max) {
+	char path[NAME_SIZE * 2];
+	rt_copy(out, name, (size_t)max);
+	rt_format(path, sizeof(path), "%s%s", folder, out);
+	for (int n = 2; exists_any(path) && n < 1000; n++) {
+		const char* dot = strrchr(name, '.');
+		if (dot && dot != name) rt_format(out, max, "%.*s (%d)%s", (int)(dot - name), name, n, dot);
+		else rt_format(out, max, "%s (%d)", name, n);
+		rt_format(path, sizeof(path), "%s%s", folder, out);
+	}
+}
+
+static void recycle_selected(void) {
+	int i = ui_value(g_win, g_list);
+	if (i < 0 || i >= g_count) return;
+	const entry_t* e = &g_entries[i];
+	char from[NAME_SIZE * 2], name[NAME_SIZE], to[NAME_SIZE * 2], info[NAME_SIZE * 2];
+	rt_format(from, sizeof(from), "%s%s%s", g_dir, e->name, e->folder ? "/" : "");
+	free_name(RECYCLE, e->name, name, sizeof(name));
+	rt_format(to, sizeof(to), "%s%s%s", RECYCLE, name, e->folder ? "/" : "");
+	move_tree(from, to, e->folder);
+	/* remember where it was */
+	rt_format(info, sizeof(info), "%s%s", RECYCLE_INFO, name);
+	rt_file_write(info, from, (int)strlen(from));
+	show_dir();
+	ui_set_text(g_win, g_status, "Moved to the Recycle Bin");
+}
+
+static void restore_selected(void) {
+	int i = ui_value(g_win, g_list);
+	if (i < 0 || i >= g_count) return;
+	const entry_t* e = &g_entries[i];
+	char info[NAME_SIZE * 2], original[NAME_SIZE * 2], from[NAME_SIZE * 2];
+	rt_format(info, sizeof(info), "%s%s", RECYCLE_INFO, e->name);
+	int n = rt_file_read(info, original, sizeof(original));
+	if (n <= 0) rt_format(original, sizeof(original), "%sdocuments/%s%s", HOME, e->name, e->folder ? "/" : "");
+	original[sizeof(original) - 1] = '\0';
+	/* If something new took its place meanwhile, restore beside it */
+	size_t ol = strlen(original);
+	int folder = e->folder;
+	if (folder && ol > 1 && original[ol - 1] == '/') original[--ol] = '\0';
+	char* slash = strrchr(original, '/');
+	char parent[NAME_SIZE * 2], name[NAME_SIZE], to[NAME_SIZE * 2];
+	rt_copy(parent, original, sizeof(parent));
+	parent[slash ? (size_t)(slash - original) + 1 : 0] = '\0';
+	free_name(parent, slash ? slash + 1 : original, name, sizeof(name));
+	rt_format(to, sizeof(to), "%s%s%s", parent, name, folder ? "/" : "");
+	rt_format(from, sizeof(from), "%s%s%s", RECYCLE, e->name, folder ? "/" : "");
+	move_tree(from, to, folder);
+	rt_file_delete(info);
+	show_dir();
+	char text[NAME_SIZE * 2 + 16];
+	rt_format(text, sizeof(text), "Restored to %s", parent);
+	ui_set_text(g_win, g_status, text);
+}
+
 static void delete_selected(void) {
 	int i = ui_value(g_win, g_list);
 	if (i < 0 || i >= g_count) return;
-	char path[NAME_SIZE * 2];
-	rt_format(path, sizeof(path), "%s%s", g_dir, g_entries[i].name);
-	if (!g_entries[i].folder) {
-		rt_file_delete(path);
-	} else {
-		strcat(path, "/");
-		int n = rt_file_list(path, g_names, NAME_SIZE, MAX_FILES);
-		for (int k = 0; k < n; k++) rt_file_delete(g_names + k * NAME_SIZE);
+	char path[NAME_SIZE * 2], info[NAME_SIZE * 2];
+	rt_format(path, sizeof(path), "%s%s%s", g_dir, g_entries[i].name, g_entries[i].folder ? "/" : "");
+	delete_tree(path, g_entries[i].folder);
+	if (in_bin()) {
+		rt_format(info, sizeof(info), "%s%s", RECYCLE_INFO, g_entries[i].name);
+		rt_file_delete(info);
 	}
 	show_dir();
 }
 
+static void empty_bin(void) {
+	int n = rt_file_list(RECYCLE, g_names, NAME_SIZE, MAX_FILES);
+	for (int k = 0; k < n; k++) rt_file_delete(g_names + k * NAME_SIZE);
+	show_dir();
+}
+
+/* Delete: into the Recycle Bin; in the bin itself, for good (asks first).
+ * Things on a disk or in the system have no bin and are deleted for good
+ * too, after asking. */
 static void confirm_delete(void) {
 	int i = ui_value(g_win, g_list);
 	if (i < 0 || i >= g_count) return;
+	int has_bin = !strncmp(g_dir, HOME, strlen(HOME)) || !strncmp(g_dir, "/apps/", 6);
+	if (!in_bin() && has_bin) { recycle_selected(); return; }
 	char text[200];
-	rt_format(text, sizeof(text), g_entries[i].folder ? "Delete the folder %s and everything in it?"
-	                                                  : "Delete %s? This cannot be undone.", g_entries[i].name);
+	rt_format(text, sizeof(text), g_entries[i].folder ? "Permanently delete the folder %s and everything in it?"
+	                                                  : "Permanently delete %s? This cannot be undone.", g_entries[i].name);
 	g_delete_dialog = ui_dialog(g_win, "Delete", text, "Delete|Cancel");
 }
 
@@ -310,7 +443,8 @@ static void context_menu(void) {
 		{ "Open with Text Editor", 2, (has && !g_entries[i].folder) ? 0u : UI_MENU_DISABLED },
 		{ 0, 0, UI_MENU_SEPARATOR },
 		{ "Copy to disk", 3, (has && !g_entries[i].folder) ? 0u : UI_MENU_DISABLED },
-		{ "Delete", 4, has ? 0u : UI_MENU_DISABLED },
+		{ in_bin() ? "Restore" : "Delete", in_bin() ? 6 : 4, has ? 0u : UI_MENU_DISABLED },
+		{ "Delete permanently", 7, (has && in_bin()) ? 0u : UI_MENU_DISABLED },
 		{ 0, 0, UI_MENU_SEPARATOR },
 		{ "Refresh", 5, 0 },
 	};
@@ -356,8 +490,12 @@ int main(void) {
 	g_new_folder = ui_button(g_win, 308, y, 96, 32, "New folder");
 	g_rename = ui_button(g_win, 408, y, 80, 32, "Rename");
 	g_delete = ui_button(g_win, 492, y, 76, 32, "Delete");
-	int bottom[] = { g_new_file, g_new_folder, g_rename, g_delete };
-	for (int i = 0; i < 4; i++) ui_anchor(g_win, bottom[i], UI_ANCHOR_LEFT | UI_ANCHOR_BOTTOM);
+	/* in the Recycle Bin instead of the name box and the new buttons */
+	g_restore = ui_button(g_win, 12, y, 96, 32, "Restore");
+	ui_style(g_win, g_restore, UI_STYLE_ACCENT);
+	g_empty = ui_button(g_win, 274, y, 160, 32, "Empty Recycle Bin");
+	int bottom[] = { g_new_file, g_new_folder, g_rename, g_delete, g_restore, g_empty };
+	for (int i = 0; i < 6; i++) ui_anchor(g_win, bottom[i], UI_ANCHOR_LEFT | UI_ANCHOR_BOTTOM);
 	g_status = ui_label(g_win, 584, y + 7, W - 584 - 16, 20, "");
 	ui_style(g_win, g_status, UI_TEXT_CAPTION | UI_TEXT_SECONDARY | UI_ALIGN_RIGHT);
 	ui_anchor(g_win, g_status, UI_ANCHOR_LEFT | UI_ANCHOR_RIGHT | UI_ANCHOR_BOTTOM);
@@ -391,11 +529,16 @@ int main(void) {
 			else if (e.x == g_new_folder) new_file(1);
 			else if (e.x == g_rename) rename_selected();
 			else if (e.x == g_delete) confirm_delete();
+			else if (e.x == g_restore) restore_selected();
+			else if (e.x == g_empty)
+				g_empty_dialog = ui_dialog(g_win, "Recycle Bin",
+				                           "Permanently delete everything in the Recycle Bin?", "Empty|Cancel");
 			else if (e.x == g_import) import_disk();
 			else if (e.x == g_export) export_selected();
 			break;
 		case UI_EVENT_DIALOG:
 			if (e.y == g_delete_dialog && e.x == 0) delete_selected();
+			if (e.y == g_empty_dialog && e.x == 0) empty_bin();
 			break;
 		case UI_EVENT_CONTEXT:
 			if (e.x == g_list) context_menu();
@@ -410,6 +553,8 @@ int main(void) {
 			else if (e.x == 3) export_selected();
 			else if (e.x == 4) confirm_delete();
 			else if (e.x == 5) show_dir();
+			else if (e.x == 6) restore_selected();
+			else if (e.x == 7) confirm_delete();
 			break;
 		case RITOS_EVENT_KEY:
 			if (e.key == RITOS_KEY_DELETE) confirm_delete();

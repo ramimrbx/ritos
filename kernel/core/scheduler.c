@@ -1,4 +1,5 @@
 #include <kernel/scheduler.h>
+#include <kernel/file_dialog.h>
 #include <kernel/arch_thread.h>
 #include <kernel/interrupts.h>
 #include <kernel/virtual_memory.h>
@@ -415,6 +416,7 @@ extern void window_server_process_exited(int pid);
 static void end_process(process_t* p) {
 	p->alive = 0;
 	window_server_process_exited(p->pid);
+	file_dialog_process_exited(p->pid);
 	/* Any other thread of the process stops too */
 	thread_t* t = g_current->next;
 	while (t != g_current) {

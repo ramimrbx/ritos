@@ -17,6 +17,7 @@
 #include <kernel/window_server.h>
 #include <kernel/syscall.h>
 #include <kernel/ui_toolkit.h>
+#include <kernel/file_dialog.h>
 #include <kernel/string.h>
 
 namespace rit {
@@ -746,6 +747,9 @@ static const RitOS_API g_api_table = {
 	.display_modes = api_display_modes,
 	.display_get = api_display_get,
 	.display_set = api_display_set,
+	.file_dialog = file_dialog_open,
+	.file_dialog_result = file_dialog_result,
+	.file_dialog_reply = file_dialog_reply,
 };
 
 namespace rit {

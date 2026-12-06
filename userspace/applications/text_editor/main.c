@@ -1,9 +1,9 @@
 /*
  * Text Editor - plain text files.
  *
- * Opens the file it was started with (File Manager passes it), Ctrl+S
- * saves, Ctrl+N starts a new document, Ctrl+O opens the path in the
- * location box.
+ * Open and Save As use the system's file picker. Once a document has a
+ * file, Save (Ctrl+S) writes to it again; Save As picks a new one.
+ * Ctrl+N starts a new document, Ctrl+O opens one.
  */
 #include <ritos.h>
 
@@ -15,22 +15,35 @@
 #endif
 #define DOCUMENTS "/users/" RITOS_USER_NAME "/documents/"
 
-static int g_win, g_new, g_open, g_save, g_path, g_text, g_status, g_saved_label;
-static char g_file[200] = "";        /* "" until the document has a file */
+enum { AFTER_NOTHING, AFTER_NEW, AFTER_OPEN, AFTER_CLOSE };
+
+static int  g_win, g_new, g_open, g_save, g_save_as, g_where, g_text, g_status, g_saved_label;
+static char g_file[RITOS_PATH_MAX] = "";   /* "" until the document has a file */
 static int  g_dirty = 0;
 static int  g_length = 0;
-static int  g_after_save = 0;        /* 1 new, 2 open, 3 close */
+static int  g_after = AFTER_NOTHING;       /* what to do once changes are dealt with */
+static int  g_ask_dialog = -1;             /* "save the changes?" */
+static int  g_open_request = -1, g_save_request = -1;
 
 static const char* base_name(const char* path) {
 	const char* b = strrchr(path, '/');
 	return b ? b + 1 : path;
 }
 
+/* Folder of the current file, or Documents */
+static void current_folder(char* out, int max) {
+	if (!g_file[0]) { rt_copy(out, DOCUMENTS, (size_t)max); return; }
+	rt_copy(out, g_file, (size_t)max);
+	char* slash = strrchr(out, '/');
+	if (slash) slash[1] = '\0';
+}
+
 static void update_title(void) {
-	char title[96];
+	char title[160];
 	rt_format(title, sizeof(title), "%s%s - Text Editor", g_dirty ? "• " : "",
 	          g_file[0] ? base_name(g_file) : "Untitled");
 	ui_set_text(g_win, 0, title);
+	ui_set_text(g_win, g_where, g_file[0] ? g_file : "Not saved yet");
 }
 
 static void update_status(void) {
@@ -46,26 +59,9 @@ static void set_dirty(int dirty) {
 	update_status();
 }
 
-static int save(void) {
-	char path[200];
-	ui_get_text(g_win, g_path, path, sizeof(path));
-	if (!path[0]) {
-		/* A new document gets a free name in Documents */
-		for (int n = 1; n < 1000; n++) {
-			char candidate[200];
-			if (n == 1) rt_format(candidate, sizeof(candidate), "%sUntitled.txt", DOCUMENTS);
-			else rt_format(candidate, sizeof(candidate), "%sUntitled %d.txt", DOCUMENTS, n);
-			if (!rt_file_exists(candidate)) { rt_copy(path, candidate, sizeof(path)); break; }
-		}
-		ui_set_text(g_win, g_path, path);
-	}
-	/* A bare name goes into Documents */
-	if (path[0] != '/') {
-		char full[200];
-		rt_format(full, sizeof(full), "%s%s", DOCUMENTS, path);
-		rt_copy(path, full, sizeof(path));
-		ui_set_text(g_win, g_path, path);
-	}
+/* ── Files ────────────────────────────────────────────────────────────── */
+
+static int write_to(const char* path) {
 	int length = ui_get(g_win, g_text, UI_PROP_COUNT);
 	char* data = (char*)malloc((size_t)length + 1);
 	if (!data) return 0;
@@ -93,7 +89,6 @@ static void load(const char* path) {
 	ui_set_text(g_win, g_text, data);
 	free(data);
 	rt_copy(g_file, path, sizeof(g_file));
-	ui_set_text(g_win, g_path, path);
 	g_length = length;
 	set_dirty(0);
 	ui_focus(g_win, g_text);
@@ -101,55 +96,63 @@ static void load(const char* path) {
 
 static void new_document(void) {
 	ui_set_text(g_win, g_text, "");
-	ui_set_text(g_win, g_path, "");
 	g_file[0] = '\0';
 	g_length = 0;
 	set_dirty(0);
 	ui_focus(g_win, g_text);
 }
 
-static void open_from_box(void) {
-	char path[200];
-	ui_get_text(g_win, g_path, path, sizeof(path));
-	if (!path[0]) {
-		ui_dialog(g_win, "Open", "Type the path of a file in the location box, then press Open.", "OK");
-		ui_focus(g_win, g_path);
-		return;
-	}
-	if (path[0] != '/') {
-		char full[200];
-		rt_format(full, sizeof(full), "%s%s", DOCUMENTS, path);
-		rt_copy(path, full, sizeof(path));
-	}
-	load(path);
+static void save_as(void) {
+	char folder[RITOS_PATH_MAX];
+	current_folder(folder, sizeof(folder));
+	g_save_request = ui_save_dialog(g_win, "Save As", folder, g_file[0] ? base_name(g_file) : "Untitled.txt");
 }
 
-/* Unsaved changes: ask first, then do what was asked */
+/* Save to the document's file; a new document asks where first */
+static void save(void) {
+	if (g_file[0]) write_to(g_file);
+	else save_as();
+}
+
+static void show_open_dialog(void) {
+	char folder[RITOS_PATH_MAX];
+	current_folder(folder, sizeof(folder));
+	g_open_request = ui_open_dialog(g_win, "Open", folder);
+}
+
+/* What was asked for, now that unsaved changes are no longer in the way */
+static void run_after(void) {
+	int action = g_after;
+	g_after = AFTER_NOTHING;
+	if (action == AFTER_NEW) new_document();
+	else if (action == AFTER_OPEN) show_open_dialog();
+	else if (action == AFTER_CLOSE) rt_exit(0);
+}
+
 static void guarded(int action) {
-	if (!g_dirty) {
-		if (action == 1) new_document();
-		else if (action == 2) open_from_box();
-		else rt_exit(0);
-		return;
-	}
-	g_after_save = action;
+	g_after = action;
+	if (!g_dirty) { run_after(); return; }
 	char text[256];
-	rt_format(text, sizeof(text), "Save the changes to %s?", g_file[0] ? base_name(g_file) : "Untitled");
-	ui_dialog(g_win, "Text Editor", text, "Save|Don't save|Cancel");
+	rt_format(text, sizeof(text), "Do you want to save the changes to %s?",
+	          g_file[0] ? base_name(g_file) : "Untitled");
+	g_ask_dialog = ui_dialog(g_win, "Text Editor", text, "Save|Don't save|Cancel");
 }
 
 int main(void) {
 	g_win = ui_window("Text Editor", W, H, UI_WINDOW_RESIZABLE);
 	if (g_win < 0) return 1;
 
-	g_new = ui_button(g_win, 12, 10, 72, 32, "New");
+	g_new = ui_button(g_win, 12, 10, 68, 32, "New");
+	g_open = ui_button(g_win, 84, 10, 72, 32, "Open");
+	g_save = ui_button(g_win, 160, 10, 72, 32, "Save");
+	g_save_as = ui_button(g_win, 236, 10, 88, 32, "Save as");
 	ui_style(g_win, g_new, UI_STYLE_SUBTLE);
-	g_open = ui_button(g_win, 88, 10, 72, 32, "Open");
 	ui_style(g_win, g_open, UI_STYLE_SUBTLE);
-	g_save = ui_button(g_win, 164, 10, 80, 32, "Save");
-	ui_style(g_win, g_save, UI_STYLE_ACCENT);
-	g_path = ui_textbox(g_win, 256, 10, W - 268, 32, "File name or path, e.g. notes.txt");
-	ui_anchor(g_win, g_path, UI_ANCHOR_LEFT | UI_ANCHOR_TOP | UI_ANCHOR_RIGHT);
+	ui_style(g_win, g_save, UI_STYLE_SUBTLE);
+	ui_style(g_win, g_save_as, UI_STYLE_SUBTLE);
+	g_where = ui_label(g_win, 340, 17, W - 352, 20, "");
+	ui_style(g_win, g_where, UI_TEXT_SECONDARY | UI_TEXT_CAPTION | UI_ALIGN_RIGHT);
+	ui_anchor(g_win, g_where, UI_ANCHOR_LEFT | UI_ANCHOR_TOP | UI_ANCHOR_RIGHT);
 
 	g_text = ui_textarea(g_win, 12, 52, W - 24, H - 92, "Start typing…");
 	ui_anchor(g_win, g_text, UI_ANCHOR_ALL);
@@ -161,7 +164,7 @@ int main(void) {
 	ui_style(g_win, g_saved_label, UI_TEXT_CAPTION | UI_TEXT_SECONDARY | UI_ALIGN_RIGHT);
 	ui_anchor(g_win, g_saved_label, UI_ANCHOR_RIGHT | UI_ANCHOR_BOTTOM);
 
-	char argument[200];
+	char argument[RITOS_PATH_MAX];
 	if (rt_argument(argument, sizeof(argument)) && argument[0]) load(argument);
 	else new_document();
 
@@ -169,7 +172,7 @@ int main(void) {
 	while (ui_wait(&e, 0)) {
 		switch (e.type) {
 		case RITOS_EVENT_CLOSE:
-			guarded(3);
+			guarded(AFTER_CLOSE);
 			break;
 		case UI_EVENT_CHANGE:
 			if (e.x == g_text) {
@@ -177,31 +180,42 @@ int main(void) {
 				if (!g_dirty) set_dirty(1); else update_status();
 			}
 			break;
-		case UI_EVENT_SUBMIT:
-			if (e.x == g_path) open_from_box();
-			break;
 		case UI_EVENT_CLICK:
-			if (e.x == g_new) guarded(1);
-			else if (e.x == g_open) guarded(2);
+			if (e.x == g_new) guarded(AFTER_NEW);
+			else if (e.x == g_open) guarded(AFTER_OPEN);
 			else if (e.x == g_save) save();
+			else if (e.x == g_save_as) save_as();
 			break;
 		case RITOS_EVENT_KEY:
 			if (e.key == RITOS_KEY_CTRL('s')) save();
-			else if (e.key == RITOS_KEY_CTRL('n')) guarded(1);
-			else if (e.key == RITOS_KEY_CTRL('o')) guarded(2);
+			else if (e.key == RITOS_KEY_CTRL('n')) guarded(AFTER_NEW);
+			else if (e.key == RITOS_KEY_CTRL('o')) guarded(AFTER_OPEN);
 			break;
+		case UI_EVENT_FILE: {
+			char path[RITOS_PATH_MAX];
+			int chosen = e.y && rt_file_dialog_result(e.x, path, sizeof(path)) > 0;
+			if (e.x == g_save_request) {
+				g_save_request = -1;
+				if (chosen && write_to(path)) run_after();
+				else g_after = AFTER_NOTHING;      /* not saved: stay */
+			} else if (e.x == g_open_request) {
+				g_open_request = -1;
+				if (chosen) load(path);
+			}
+			ui_focus(g_win, g_text);
+			break;
+		}
 		case UI_EVENT_DIALOG:
-			if (!g_after_save) break;
-			{
-				int action = g_after_save;
-				g_after_save = 0;
-				if (e.x == 0 && !save()) break;          /* Save (failed: stay) */
-				if (e.x == 0 || e.x == 1) {               /* saved, or Don't save */
-					g_dirty = 0;
-					if (action == 1) new_document();
-					else if (action == 2) open_from_box();
-					else return 0;
-				}
+			if (e.y != g_ask_dialog) break;
+			g_ask_dialog = -1;
+			if (e.x == 0) {                          /* Save */
+				if (g_file[0]) { if (write_to(g_file)) run_after(); else g_after = AFTER_NOTHING; }
+				else save_as();                      /* continues on UI_EVENT_FILE */
+			} else if (e.x == 1) {                   /* Don't save */
+				g_dirty = 0;
+				run_after();
+			} else {                                 /* Cancel */
+				g_after = AFTER_NOTHING;
 			}
 			break;
 		}

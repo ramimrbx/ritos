@@ -16,7 +16,7 @@ extern "C" {
  * Every field is one system call: its number is the field's position in
  * the table. Programs normally use the friendly functions in <ritos.h>
  * (the SDK header) instead of the table. */
-#define RITOS_API_VERSION 5
+#define RITOS_API_VERSION 6
 
 /* ── Windows (version 3) ─────────────────────────────────────────────────
  * Every program draws into its own window surface; the system compositor
@@ -98,6 +98,9 @@ typedef struct ritos_window_entry {
 #define UI_EVENT_POINTER_UP         37
 #define UI_EVENT_MENU               38  /* x: id of the chosen menu item    */
 #define UI_EVENT_DIALOG             39  /* x: button index, y: dialog id    */
+#define UI_EVENT_FILE               41  /* Open/Save dialog answered: x request id,
+                                           y 1 chosen (path: file_dialog_result)
+                                           or 0 cancelled                  */
 #define UI_EVENT_CONTEXT            40  /* right click: x control, y list row
                                            (selected first) or -1          */
 
@@ -213,6 +216,7 @@ typedef struct ritos_event {
 #define UI_ICON_INFO      10
 #define UI_ICON_PALETTE   11
 #define UI_ICON_SYSTEM    12
+#define UI_ICON_TRASH     13
 
 /* Menu items (ui_menu) */
 #define UI_MENU_DISABLED  0x1u
@@ -239,6 +243,11 @@ typedef struct ritos_display_mode {
 	int height;
 	int scale;            /* 100, 125, 150, 175 or 200 */
 } ritos_display_mode;
+
+/* Open and Save dialogs */
+#define RITOS_FILE_OPEN 1
+#define RITOS_FILE_SAVE 2
+#define RITOS_PATH_MAX  128
 
 typedef struct ritos_sysinfo {
 	uint32_t memory_total;  /* bytes */
@@ -460,6 +469,18 @@ struct RitOS_API {
 	int  (*display_modes)(ritos_display_mode* out, int max);
 	int  (*display_get)(ritos_display_mode* out);
 	int  (*display_set)(int width, int height, int scale);
+
+	/* ── Version 6: Open and Save dialogs ─────────────────────────────── */
+	/* Shows the system file picker for one of the program's windows
+	 * (mode RITOS_FILE_OPEN or RITOS_FILE_SAVE); folder and name are the
+	 * starting folder and file name (may be null). Returns a request id;
+	 * the answer arrives as UI_EVENT_FILE. */
+	int  (*file_dialog)(int window, int mode, const char* title, const char* folder,
+	                    const char* name);
+	/* The chosen path, once UI_EVENT_FILE said one was chosen */
+	int  (*file_dialog_result)(int id, char* out, int max);
+	/* Used by the file picker itself to answer a request */
+	int  (*file_dialog_reply)(int id, const char* path);
 };
 
 /* System font faces (Inter and JetBrains Mono, baked at build time) */

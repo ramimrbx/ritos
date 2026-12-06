@@ -89,7 +89,7 @@ ui_list_clear(win, list);
 ```
 
 Icons: `UI_ICON_NONE`, `FOLDER`, `FILE`, `DOCUMENT`, `IMAGE`, `APP`, `DISK`,
-`HOME`, `DESKTOP`, `SETTINGS`, `INFO`, `PALETTE`, `SYSTEM`. Clicking or the
+`HOME`, `DESKTOP`, `SETTINGS`, `INFO`, `PALETTE`, `SYSTEM`, `TRASH`. Clicking or the
 arrow keys select a row (`UI_EVENT_CHANGE`, `y` = row); a double-click or Enter
 sends `UI_EVENT_SUBMIT`. The mouse wheel and the scroll bar scroll. With
 `UI_STYLE_NAV` a list looks like a navigation pane (settings pages, places).
@@ -235,6 +235,10 @@ Buttons are separated by `|` (up to four); the first is the accented
 default. The answer is `UI_EVENT_DIALOG` with `x` = button index (-1 when the
 box was closed or Escape was pressed) and `y` = the id `ui_dialog` returned.
 The box does not block the program.
+
+For choosing a file use the system Open and Save dialogs, `ui_open_dialog`
+and `ui_save_dialog` (see the API reference); the answer arrives as
+`UI_EVENT_FILE`.
 
 ## Canvases: drawing your own graphics
 
